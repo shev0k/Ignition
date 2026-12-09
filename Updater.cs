@@ -41,7 +41,7 @@ namespace Ignition
         /// <summary>Leave the zip where it is afterwards (one chosen from elsewhere), instead of the Recycle Bin.</summary>
         public bool KeepZip { get; set; }
         /// <summary>Keep the running launcher even if the zip brings its own launcher exe (a first install).</summary>
-        public bool KeepLauncher { get; set; }
+        public bool KeepLauncher { get; set; } = true;
         /// <summary>A full update replaces bin\ as a whole: with this set (as it is unless the player says otherwise),
         /// VISE, the files mods put in bin\ and ReShade come along into the new one; without it they go with the old.</summary>
         public bool KeepMods { get; set; } = true;
@@ -567,6 +567,8 @@ namespace Ignition
         /// short progress lines.</summary>
         public Result Apply(Package pkg, Action<string> say)
         {
+            if (ManagedClient.Owns(pkg) || ManagedClient.Same(pkg.Root, ManagedClient.Profile))
+                throw new InvalidOperationException("Use the VI-Clients pass deployment tool to update this managed profile.");
             try { return ApplyCore(pkg, say); }
             finally { Cleanup(pkg.Root); } // the staging folders go, whether it worked or was rolled back
         }

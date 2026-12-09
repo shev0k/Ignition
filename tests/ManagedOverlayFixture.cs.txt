@@ -1,0 +1,109 @@
+using System;
+using System.IO;
+
+namespace Ignition
+{
+    // Call Run from an offline test host with the client closed. All assets are synthetic.
+    static class ManagedOverlayFixture
+    {
+        internal static void Run()
+        {
+            string scratch = Path.Combine(Path.GetTempPath(), "ignition-overlay-fixture-" + Guid.NewGuid().ToString("N"));
+            string profile = Path.Combine(scratch, "canonical");
+            string runtime = Path.Combine(scratch, "private");
+            string transaction = Path.Combine(runtime, ".ignition-overlay-txn");
+            try
+            {
+                Put(profile, @"bin\larp.exe", "test client 1");
+                Put(profile, @"bin\steam.dll", "base DLL 1");
+                Put(profile, @"bin\retired.dll", "retired base DLL");
+                Put(profile, @"bin\launch.ps1", "control script");
+                Put(profile, @"bin\cache\private.bin", "cache marker");
+                Put(profile, @"data\saves\private.bin", "save marker");
+                Put(profile, "options.ini", "shared settings marker");
+                string plugin = @"bin\vise\plugins\vise-menu.asi", script = @"bin\vise\scripts\lib\util.luau";
+                Put(profile, plugin, "package plugin"); Put(profile, script, "package script");
+                Put(profile, @"bin\vise\plugins\manual.asi", "external plugin");
+                Put(profile, "SHA256SUMS.txt", Digest(profile, plugin) + "  " + plugin.Replace('\\', '/') + "\n"
+                    + Digest(profile, script) + "  " + script.Replace('\\', '/') + "\n");
+                ManagedOverlay.Ensure(profile, runtime);
+                Assert(Read(runtime, plugin) == "package plugin" && Read(runtime, script) == "package script", "manifest-owned plugins and Luau library");
+                Assert(!File.Exists(Path.Combine(runtime, @"bin\vise\plugins\manual.asi")), "unregistered canonical plugin excluded");
+                Put(profile, plugin, "changed package plugin");
+                Reject(() => ManagedOverlay.Ensure(profile, runtime), "mismatching VISE package hash");
+                Assert(Read(runtime, plugin) == "package plugin", "mismatching package does not change installed VISE");
+                Put(profile, plugin, "package plugin");
+                Assert(Read(runtime, @"bin\larp.exe") == "test client 1", "first install");
+                foreach (string excluded in new[] { @"bin\launch.ps1", @"bin\cache\private.bin", @"data\saves\private.bin", "options.ini" })
+                    Assert(!File.Exists(Path.Combine(runtime, excluded)), "excluded " + excluded);
+
+                string overridePath = Path.Combine(runtime, @"bin\steam.dll");
+                string retiredPath = Path.Combine(runtime, @"bin\retired.dll");
+                Put(runtime, @"bin\steam.dll", "active mod DLL");
+                Put(runtime, @"bin\retired.dll", "active retired DLL mod");
+                Put(runtime, @"bin\mods\stream\manual.bin", "user asset");
+                string files = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new[]
+                {
+                    new[] { overridePath, null, null, null, "base" },
+                    new[] { retiredPath, null, null, null, "base" }
+                });
+                Put(runtime, "installed-mods.json", "{\"fixture\":{\"Files\":" + files + "}}");
+                Put(profile, @"bin\larp.exe", "test client 2");
+                Put(profile, @"bin\steam.dll", "base DLL 2");
+                File.Delete(Path.Combine(profile, @"bin\retired.dll"));
+                ManagedOverlay.Ensure(profile, runtime);
+                Assert(Read(runtime, @"bin\larp.exe") == "test client 2", "canonical update");
+                Assert(Read(runtime, @"bin\steam.dll") == "active mod DLL", "installed DLL preserved");
+                Assert(Read(runtime, @"bin\retired.dll") == "active retired DLL mod", "retired base DLL mod preserved");
+                Assert(Read(runtime, @"bin\mods\stream\manual.bin") == "user asset", "manual asset preserved");
+                Assert(ManagedOverlay.BaseOriginal(profile, runtime, overridePath, out string original)
+                    && File.ReadAllText(original) == "base DLL 2", "undo uses the updated base DLL");
+                Assert(!ManagedOverlay.BaseOriginal(profile, runtime, retiredPath, out _), "undo never restores a retired base DLL");
+
+                Put(runtime, @"bin\collision.dll", "manual DLL");
+                Put(profile, @"bin\collision.dll", "new base DLL");
+                Reject(() => ManagedOverlay.Ensure(profile, runtime), "manual and base path conflict");
+                Assert(Read(runtime, @"bin\collision.dll") == "manual DLL", "conflict preserves manual content");
+                File.Delete(Path.Combine(profile, @"bin\collision.dll"));
+
+                Put(transaction, ".vi-ignition-overlay-v1", "");
+                Put(transaction, @"new\partial.dll", "interrupted stage");
+                Directory.Move(Path.Combine(runtime, "bin"), Path.Combine(transaction, "old"));
+                ManagedOverlay.Ensure(profile, runtime);
+                Assert(Read(runtime, @"bin\steam.dll") == "active mod DLL" && !Directory.Exists(transaction), "pending swap restored");
+
+                Put(profile, @"bin\steam.dll", "canonical is newer than receipt");
+                Reject(() => ManagedOverlay.BaseOriginal(profile, runtime, overridePath, out _), "reject outdated undo");
+                Put(runtime, @"bin\.ignition-base.json", "{\"..\\\\outside\":\"A\"}");
+                Reject(() => ManagedOverlay.Ensure(profile, runtime), "reject traversal in the receipt");
+            }
+            finally
+            {
+                if (Directory.Exists(scratch)) Directory.Delete(scratch, true);
+            }
+        }
+
+        static void Put(string root, string relative, string data)
+        {
+            string path = Path.Combine(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, data);
+        }
+
+        static string Read(string root, string relative) => File.ReadAllText(Path.Combine(root, relative));
+
+        static string Digest(string root, string relative) => BitConverter.ToString(Convert.FromBase64String(ModInstaller.HashFile(Path.Combine(root, relative)))).Replace("-", "");
+
+        static void Reject(Action test, string check)
+        {
+            try { test(); }
+            catch (IOException) { return; }
+            throw new InvalidOperationException("Managed overlay accepted " + check);
+        }
+
+        static void Assert(bool condition, string check)
+        {
+            if (!condition) throw new InvalidOperationException("Managed overlay failed " + check);
+        }
+    }
+}

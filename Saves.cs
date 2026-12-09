@@ -227,7 +227,7 @@ namespace Ignition
         /// the save there of the same name. The new one is written whole beside it first.</summary>
         public static void PutBack(Packed p, string dest)
         {
-            string target = Path.Combine(dest, p.FolderName), staged = target + ".ignition-new", gone = target + ".gone";
+            string target = Path.Combine(dest, p.FolderName), staged = target + ".ignition-new";
             if (Directory.Exists(staged)) Directory.Delete(staged, true);
             string v = Path.Combine(staged, "v1");
             Directory.CreateDirectory(v);
@@ -235,13 +235,11 @@ namespace Ignition
             {
                 foreach (var e in p.Entries)
                 {
-                    if (e.Name.Contains("/") || e.Name.Contains("\\") || e.Name.Contains("..")) continue;
+                    if (e.Name.Contains("/") || e.Name.Contains("\\") || e.Name.Contains("..") || e.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                        throw new InvalidDataException("Invalid filename in the save archive.");
                     System.IO.Compression.ZipFileExtensions.ExtractToFile(e, Path.Combine(v, e.Name), true);
                 }
-                if (Directory.Exists(gone)) Directory.Delete(gone, true);
-                if (Directory.Exists(target)) Directory.Move(target, gone); // larp also deletes a .gone folder it finds
-                Directory.Move(staged, target);
-                try { Directory.Delete(gone, true); } catch { }
+                CommitSave(staged, target);
             }
             catch { try { Directory.Delete(staged, true); } catch { } throw; }
         }
@@ -322,7 +320,7 @@ namespace Ignition
         {
             if (s.Files.Count != s.Blobs.Count) throw new IOException(L.T("Some of the save's data files are missing."));
             Directory.CreateDirectory(dest);
-            string target = Path.Combine(dest, s.FolderName), staged = target + ".ignition-new", gone = target + ".gone";
+            string target = Path.Combine(dest, s.FolderName), staged = target + ".ignition-new";
             if (Directory.Exists(staged)) Directory.Delete(staged, true);
             string v = Path.Combine(staged, "v1");
             Directory.CreateDirectory(v);
@@ -332,12 +330,23 @@ namespace Ignition
                 string manifest = Path.Combine(v, "manifest");
                 File.Copy(Path.Combine(s.Version, "manifest"), manifest);
                 File.SetLastWriteTime(manifest, s.Modified); // when it was saved stays as it was
-                if (Directory.Exists(gone)) Directory.Delete(gone, true);
-                if (Directory.Exists(target)) Directory.Move(target, gone);
-                Directory.Move(staged, target);
-                try { Directory.Delete(gone, true); } catch { }
+                CommitSave(staged, target);
             }
             catch { try { Directory.Delete(staged, true); } catch { } throw; }
+        }
+
+        static void CommitSave(string staged, string target)
+        {
+            string gone = target + ".gone";
+            if (Directory.Exists(gone))
+            {
+                if (Directory.Exists(target)) throw new IOException("An older save backup still exists. Keep it elsewhere before restoring this slot: " + gone);
+                Directory.Move(gone, target);
+            }
+            if (Directory.Exists(target)) Directory.Move(target, gone);
+            try { Directory.Move(staged, target); }
+            catch { if (!Directory.Exists(target) && Directory.Exists(gone)) Directory.Move(gone, target); throw; }
+            if (Directory.Exists(gone)) try { Directory.Delete(gone, true); } catch (IOException) { }
         }
 
         /// <summary>Sends the save's folder to the Recycle Bin.</summary>

@@ -134,7 +134,7 @@ namespace Ignition
             if (name == save.Display) { CloseWith(Outcome.None); return; }
             if (name.Length == 0) { Say(L.T("Give the save a name."), Theme.PictureWarn); return; }
             if (Refused()) return;
-            try { Saves.Rename(save, name); }
+            try { using var lease = ManagedSaveBackup.Lock(pkg); if (ManagedClient.Owns(pkg)) { ManagedSaveBackup.Slot(pkg, save.Folder); Tools.BackupSaves(pkg); } Saves.Rename(save, name); }
             catch (Exception ex) { Say(L.T("Couldn't change the save:") + " " + ex.Message, Theme.Bad); return; }
             CloseWith(Outcome.Changed);
         }
@@ -142,7 +142,7 @@ namespace Ignition
         void Play()
         {
             if (Refused()) return;
-            try { Saves.MarkNewest(save); }
+            try { using var lease = ManagedSaveBackup.Lock(pkg); if (ManagedClient.Owns(pkg)) { ManagedSaveBackup.Slot(pkg, save.Folder); Tools.BackupSaves(pkg); } Saves.MarkNewest(save); }
             catch (Exception ex) { Say(L.T("Couldn't change the save:") + " " + ex.Message, Theme.Bad); return; }
             CloseWith(Outcome.Play);
         }
@@ -169,6 +169,8 @@ namespace Ignition
                     new[] { L.T("Cancel"), L.T("Delete") }, 1, 0) != 1) return;
             try
             {
+                using var lease = ManagedSaveBackup.Lock(pkg);
+                ManagedSaveBackup.Slot(pkg, save.Folder);
                 Tools.BackupSaves(pkg);
                 Saves.Delete(save);
             }

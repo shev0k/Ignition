@@ -74,11 +74,11 @@ namespace Ignition
             Font = Theme.Z(Theme.Body);
             DoubleBuffered = true;
 
-            viseOn = new BoxCheck(L.T("Mods on (VISE)")) { Font = Theme.Z(Theme.BodyBold) };
+            viseOn = new BoxCheck(ManagedClient.Owns(pkg) ? L.T("Trainer menu") : L.T("Mods on (VISE)")) { Font = Theme.Z(Theme.BodyBold) };
             viseOn.CheckedChanged += (s, e) => ToggleVise();
             viseState = new Label { AutoSize = true, ForeColor = Theme.DialogText, UseMnemonic = false };
             viseButton = new PillButton(L.T("Install VISE"), true, 9.75f) { Visible = false };
-            viseButton.Click += (s, e) => InstallVise();
+            viseButton.Click += (s, e) => { if (ManagedClient.Owns(pkg)) OpenManagedVise(); else InstallVise(); };
 
             search = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = Theme.Z(Theme.Body) };
             searchField = new Panel { BackColor = Theme.Field, Cursor = Cursors.IBeam };
@@ -196,7 +196,7 @@ namespace Ignition
             bool fresh = manual || loaded; // the first load may take GitHub's answer from the last hour
             loaded = true;
             refresh.Enabled = false;
-            Task.Run(() => { try { return Vise.Latest(fresh); } catch { return null; } }).ContinueWith(t =>
+            if (!ManagedClient.Owns(pkg)) Task.Run(() => { try { return Vise.Latest(fresh); } catch { return null; } }).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
                 BeginInvoke((Action)(() => { viseLatest = t.Result ?? viseLatest; ShowVise(); AutoUpdateVise(); }));
@@ -243,9 +243,22 @@ namespace Ignition
             bool have = Vise.Installed(pkg);
             string mine = Vise.InstalledVersion(pkg);
             settingSwitch = true;
-            viseOn.Checked = have && Vise.Enabled(pkg);
+            viseOn.Checked = have && Vise.Enabled(pkg) && (!ManagedClient.Owns(pkg) ||
+                !Package.ReadIni(pkg.OptionsIni).TryGetValue("trainer", out string trainer) || !string.Equals(trainer, "off", StringComparison.OrdinalIgnoreCase));
             settingSwitch = false;
             viseOn.Enabled = have && !busy && !gameRunning();
+            if (ManagedClient.Owns(pkg))
+            {
+                viseOn.Enabled = false;
+                viseState.Text = have ? L.T("VISE mods are available. Startup settings control the trainer menu.")
+                    : L.F("Missing {0}. Restore the current VI-Clients package, then reopen Ignition.", Vise.MissingComponent(pkg));
+                viseButton.Text = have ? L.T("Startup settings") : L.T("Client updates");
+                viseButton.Visible = true;
+                viseButton.Enabled = !busy && !gameRunning();
+                viseButton.Size = new Size(viseButton.TextWidth + S(48), S(38));
+                Arrange();
+                return;
+            }
             bool newer = viseLatest.HasValue && (!have || mine == null || !Version.TryParse(mine, out var v) || viseLatest.Value.Version > v);
             viseState.Text = !have ? L.T("VISE, the mod loader, isn't installed yet, and mods need it.")
                 : (mine != null ? "VISE v" + mine : "VISE") + "  ·  " + L.F("by {0}", "Letilav") + (newer ? "  ·  " + L.F("v{0} is out", viseLatest.Value.Version) : "")
@@ -263,10 +276,13 @@ namespace Ignition
             if (gameRunning()) { ShowVise(); Say(L.T("Stop the game first. Mods can only change while it isn't running."), Theme.Bad); return; }
             try
             {
-                Vise.SetEnabled(pkg, viseOn.Checked);
-                installer.PauseAll(!viseOn.Checked); // and every mod with it, ViceHook mods in mods\ too
                 bool reshade = ReShade.Installed(pkg);
-                ReShade.Pause(pkg, !viseOn.Checked); // and ReShade
+                ManagedModTransaction.Run(pkg, () =>
+                {
+                    Vise.SetEnabled(pkg, viseOn.Checked);
+                    installer.PauseAll(!viseOn.Checked);
+                    ReShade.Pause(pkg, !viseOn.Checked);
+                });
                 Say(viseOn.Checked ? L.T("Mods are on. They load the next time the game starts.")
                     : reshade ? L.T("Mods are off. The game starts without VISE, ReShade and every mod.") : L.T("Mods are off. The game starts without VISE and every mod."), Theme.Good);
                 Changed?.Invoke(this, EventArgs.Empty); UpdatesFound?.Invoke(mods.Count(HasUpdate));
@@ -277,13 +293,19 @@ namespace Ignition
             ShowState();
         }
 
+        void OpenManagedVise()
+        {
+            try { using (Process.Start(ManagedClient.Command(Vise.Installed(pkg) ? "--ignition-startup" : "--ignition-updates", pkg))) { } }
+            catch (Exception ex) { Say(ex.Message, Theme.Bad); }
+        }
+
         /// <summary>Installing or taking out a mod, or VISE, right now: the game waits until it's done.</summary>
         public bool Busy => busy;
 
         /// <summary>Looks for a newer VISE (when the launcher starts and after the game closes) and puts it in by itself.</summary>
         public void CheckVise()
         {
-            if (!Vise.Installed(pkg)) return; // nothing to update: VISE goes in with the first mod
+            if (ManagedClient.Owns(pkg) || !Vise.Installed(pkg)) return;
             Task.Run(() => { try { return Vise.Latest(false); } catch { return null; } }).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
@@ -308,12 +330,13 @@ namespace Ignition
         }
 
         /// <summary>VISE is there but off: every mod is off with it, and can't be turned on alone.</summary>
-        bool ViseOff => Vise.Installed(pkg) && !Vise.Enabled(pkg);
+        bool ViseOff => !ManagedClient.Owns(pkg) && Vise.Installed(pkg) && !Vise.Enabled(pkg);
 
         void InstallVise() => Run(token => InstallViseNow(token), L.T("VISE is installed. Mods load the next time the game starts."));
 
         void InstallViseNow(CancellationToken token)
         {
+            if (ManagedClient.Owns(pkg)) throw new IOException("Restore the managed VISE component from VI-Clients updates, then reopen Ignition.");
             var latest = viseLatest ?? Vise.Latest(true) ?? throw new InvalidOperationException(L.T("Ignition found no VISE release with a Windows bundle."));
             viseLatest = latest;
             Vise.Install(pkg, latest.Version, latest.Asset, p => Say(L.F("Downloading VISE… {0}%", (int)(p * 100)), Theme.DialogText), token);
@@ -475,7 +498,7 @@ namespace Ignition
             if (gameRunning()) { Say(L.T("Stop the game first. Mods can only change while it isn't running."), Theme.Bad); return; }
             try
             {
-                work();
+                ManagedModTransaction.Run(pkg, work);
                 Say(done?.Invoke(id) ?? "", Theme.Good);
                 log?.Invoke("mod " + id + (installer.IsOff(id) ? " off" : " on") + ", load order: " + string.Join(", ", installer.List().Select(e => e.Id)));
             }
@@ -562,18 +585,20 @@ namespace Ignition
         void Run(Action<CancellationToken> work, string done)
         {
             if (busy) return;
+            if (gameRunning()) { Say(L.T("Close the game before changing mods or VISE."), Theme.Bad); return; }
             busy = true;
             action.Enabled = toggle.Enabled = branchButton.Enabled = viseButton.Enabled = viseOn.Enabled = false;
             Say("", Theme.DialogText);
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
-            Task.Run(() => work(token)).ContinueWith(t =>
+            Task.Run(() => ManagedModTransaction.Run(pkg, () => work(token))).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
                 BeginInvoke((Action)(() =>
                 {
                     busy = false;
-                    if (t.IsFaulted) Say(L.T("Couldn't install:") + " " + t.Exception.GetBaseException().Message, Theme.Bad);
+                    if (t.IsCanceled) Say(L.T("Cancelled."), Theme.DialogText);
+                    else if (t.IsFaulted) Say(L.T("Couldn't install:") + " " + t.Exception.GetBaseException().Message, Theme.Bad);
                     else Say(done, Theme.Good);
                     Changed?.Invoke(this, EventArgs.Empty); UpdatesFound?.Invoke(mods.Count(HasUpdate));
                     grid.Invalidate();

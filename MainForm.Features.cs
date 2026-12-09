@@ -157,7 +157,7 @@ namespace Ignition
             try
             {
                 if (darner && !Directory.Exists(pkg.CacheDir)) throw new DirectoryNotFoundException("Darner's cache folder isn't made yet");
-                if (!darner) Directory.CreateDirectory(pkg.CacheDir); // Darner's own folder is Darner's to make
+                if (!darner && !ManagedClient.Owns(pkg)) Directory.CreateDirectory(pkg.CacheDir);
                 shaderWatch = new FileSystemWatcher(pkg.CacheDir) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName, InternalBufferSize = 64 * 1024 };
                 shaderWatch.Created += (s, e) => System.Threading.Interlocked.Increment(ref shaderFiles);
                 shaderWatch.Error += (s, e) => System.Threading.Interlocked.Add(ref shaderFiles, LoadingFiles); // too many to count: loading
@@ -824,7 +824,7 @@ namespace Ignition
         void OpenAccounts()
         {
             string before = Accounts.CurrentId(pkg);
-            using (var w = new AccountsWindow(pkg, () => game != null)) w.ShowDialog(this);
+            using (var w = new AccountsWindow(pkg, IsProfileRunning)) w.ShowDialog(this);
             AccountsChanged(before);
         }
 
@@ -840,7 +840,7 @@ namespace Ignition
             {
                 if (i >= all.Count) { OpenAccounts(); return; }
                 if (all[i].Id == now) return;
-                if (game != null) { Dialog.Show(this, L.T("Accounts"), L.T("Stop the game first, then switch accounts.")); return; }
+                if (IsProfileRunning()) { Dialog.Show(this, L.T("Accounts"), L.T("Stop the game first, then switch accounts.")); return; }
                 try { Accounts.Use(pkg, all[i].Id); }
                 catch (Exception ex) { Log("launcher.ini: " + ex.Message); return; }
                 AccountsChanged(now);
@@ -987,6 +987,7 @@ namespace Ignition
 
         void OpenControlsWindow()
         {
+            if (ManagedClient.Owns(pkg)) { OpenManagedAction("--ignition-startup"); return; }
             using (var w = new ControlsWindow(pkg))
             {
                 WithPresence(L.T("Changing the controls"), () => w.ShowDialog(this));

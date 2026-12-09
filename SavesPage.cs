@@ -103,7 +103,7 @@ namespace Ignition
         void BackUp()
         {
             backup.Enabled = false;
-            Task.Run(() => Tools.BackupSaves(pkg)).ContinueWith(t =>
+            Task.Run(() => { using var lease = ManagedSaveBackup.Lock(pkg); return Tools.BackupSaves(pkg); }).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
                 BeginInvoke((Action)(() =>
@@ -145,6 +145,7 @@ namespace Ignition
         void Restore()
         {
             if (Refused()) return;
+            string accountId = Accounts.CurrentId(pkg);
             string dir = Tools.BackupDir(pkg);
             string file;
             using (var dlg = new OpenFileDialog
@@ -165,6 +166,7 @@ namespace Ignition
                     if (Dialog.Show(FindForm(), L.T("Restore saves"),
                             L.F("Put back the {0} saves from {1}? Each one replaces the save with the same name, and saves made since then stay. Ignition backs up every save first.", found.Count, System.IO.Path.GetFileName(file)),
                             new[] { L.T("Cancel"), L.T("Restore") }, 1, 0) != 1) return;
+                    using var lease = ManagedSaveBackup.Lock(pkg, accountId);
                     string root = System.IO.Path.GetFullPath(pkg.DataDir).TrimEnd('\\') + "\\";
                     Tools.BackupSaves(pkg);
                     int done = 0;
@@ -172,6 +174,7 @@ namespace Ignition
                     {
                         string parent = System.IO.Path.GetFullPath(System.IO.Path.Combine(pkg.DataDir, save.Path.Substring(0, save.Path.LastIndexOf('/')).Replace('/', '\\')));
                         if (!(parent.TrimEnd('\\') + "\\").StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // outside data\
+                        parent = ManagedSaveBackup.Slot(pkg, parent);
                         System.IO.Directory.CreateDirectory(parent);
                         Saves.PutBack(save, parent);
                         done++;
@@ -189,6 +192,7 @@ namespace Ignition
         void Import()
         {
             if (Refused()) return;
+            string accountId = Accounts.CurrentId(pkg);
             string home = Saves.Home(pkg);
             if (home == null)
             {
@@ -213,8 +217,9 @@ namespace Ignition
                     if (replaced.Count > 0 && Dialog.Show(FindForm(), L.T("Replace saves?"),
                             L.F("{0} of the saves in the zip replace saves you have: {1}. Ignition backs up every save first.", replaced.Count, string.Join(", ", replaced.Select(x => x.Display.Length > 0 ? x.Display : x.Name))),
                             new[] { L.T("Cancel"), L.T("Replace") }, 1, 0) != 1) return;
-                    if (replaced.Count > 0) Tools.BackupSaves(pkg);
-                    foreach (var save in found) Saves.PutBack(save, home);
+                    using var lease = ManagedSaveBackup.Lock(pkg, accountId);
+                    if (replaced.Count > 0 || ManagedClient.Owns(pkg)) Tools.BackupSaves(pkg);
+                    foreach (var save in found) Saves.PutBack(save, ManagedSaveBackup.Slot(pkg, home));
                     log?.Invoke("saves: imported " + found.Count + " from " + file);
                     Say(found.Count == 1 ? L.T("Imported 1 save.") : L.F("Imported {0} saves.", found.Count));
                 }
@@ -310,10 +315,17 @@ namespace Ignition
             int done = 0, failed = 0;
             try
             {
-                if (plan.Keys.Any(System.IO.Directory.Exists)) Tools.BackupSaves(pkg);
+                using var lease = ManagedSaveBackup.Lock(pkg);
+                if (ManagedClient.Owns(pkg))
+                {
+                    var destinations = plan.Values.Select(item => ManagedSaveBackup.DestinationAccount(pkg.Root,
+                        System.IO.Path.Combine(ManagedClient.Profile, "data"), item.Dest)).Distinct().ToList();
+                    foreach (var account in destinations) Tools.BackupSaves(pkg, account.Data, account.Id);
+                }
+                else if (plan.Keys.Any(System.IO.Directory.Exists)) Tools.BackupSaves(pkg);
                 foreach (var item in plan.Values)
                 {
-                    try { Saves.CopyIn(item.Save, item.Dest); done++; }
+                    try { Saves.CopyIn(item.Save, ManagedClient.Owns(pkg) ? ManagedSaveBackup.PhysicalPath(item.Dest) : item.Dest); done++; }
                     catch (Exception ex) { failed++; log?.Invoke("saves transfer: " + item.Save.FolderName + ": " + ex.Message); }
                 }
             }

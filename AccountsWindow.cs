@@ -230,7 +230,7 @@ namespace Ignition
         void Delete(Accounts.Account a)
         {
             bool inUse = a.Id == Accounts.CurrentId(pkg);
-            if (inUse && running()) { error.Text = L.T("Stop the game first, then delete the account you play with."); return; }
+            if ((inUse || ManagedClient.Owns(pkg)) && running()) { error.Text = L.T("Stop the game first, then delete the account."); return; }
             if (Dialog.Show(this, L.T("Delete account"),
                     L.F("Delete {0}? Ignition moves its saves and game settings into the backups folder, so you can still get them back.", a.Name),
                     new[] { L.T("Cancel"), L.T("Delete") }) != 1) return;

@@ -20,6 +20,33 @@ namespace Ignition
         [STAThread]
         static void Main()
         {
+            string expectedAccount = Environment.GetCommandLineArgs().Skip(1).Where(a => a.StartsWith("--expected-account=", StringComparison.Ordinal))
+                .Select(a => a.Substring("--expected-account=".Length)).FirstOrDefault();
+            if (expectedAccount != null)
+            {
+                Environment.ExitCode = 1;
+                if (!ManagedClient.Selected || !Accounts.ValidId(expectedAccount)) return;
+            }
+            if (ManagedClient.Standalone)
+            {
+                try { Directory.CreateDirectory(ManagedOverlay.CheckedPath(ManagedClient.StandaloneRoot)); }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "Independent Ignition profile"); return; }
+                Environment.SetEnvironmentVariable("VI_IGNITION_INDEPENDENT", "1");
+            }
+            if (ManagedClient.Selected)
+            {
+                try
+                {
+                    ManagedClient.RequirePackage();
+                    using (ManagedClient.Session(ManagedClient.Runtime))
+                    using (ManagedOverlay.Lock(ManagedClient.Runtime))
+                    {
+                        ManagedModTransaction.RecoverLocked(new Package(ManagedClient.Runtime));
+                        ManagedOverlay.EnsureLocked(ManagedClient.Profile, ManagedClient.Runtime);
+                    }
+                }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "VI-Clients profile"); return; }
+            }
             StartJitProfile();
             WarmUpFonts();
             // a crash of the launcher itself is written to logs\launcher-crash.log (next to bin\), for a bug report
@@ -52,7 +79,6 @@ namespace Ignition
                 }
                 catch { }
             };
-            System.Threading.Tasks.Task.Run(() => GitHub.CleanupOldLauncher()); // the launcher a self-update replaced
             Native.SetProcessAppId();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -74,11 +100,11 @@ namespace Ignition
             string Arg(string name) => Environment.GetCommandLineArgs().Skip(1).Where(a => a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
                                                    .Select(a => a.Substring(name.Length + 1)).FirstOrDefault();
             string movedFrom = Arg(SetupWindow.MovedArg);
-            if (movedFrom != null) SetupWindow.DeleteMovedFrom(movedFrom);
+            if (!ManagedClient.Selected && !ManagedClient.Standalone && movedFrom != null) SetupWindow.DeleteMovedFrom(movedFrom);
             if (root == null)
             {
                 // no larp here yet: install it from a larp.zip next to the launcher, then carry on as usual
-                string here = Path.GetDirectoryName(typeof(Package).Assembly.Location);
+                string here = ManagedClient.Standalone ? ManagedClient.StandaloneRoot : Path.GetDirectoryName(typeof(Package).Assembly.Location);
                 using (var setup = new SetupWindow(here) { InstallFrom = Arg(SetupWindow.InstallArg), DownloadRepo = Arg(SetupWindow.DownloadArg) })
                 {
                     Application.Run(setup);
@@ -91,18 +117,26 @@ namespace Ignition
             var pkg = new Package(root);
             // a new install takes the player's settings and saves from the install used before; every start is noted
             string carried = null;
-            if (fresh) try { carried = Carry.Over(pkg, null); } catch { }
-            Carry.Note(root);
+            if (fresh && !ManagedClient.Standalone) try { carried = Carry.Over(pkg, null); } catch { }
+            if (!ManagedClient.Selected) Carry.Note(root);
             if (carried != null) pkg = new Package(root); // launcher.ini may say more now
             pkg.WriteDefaultArt();
             // mods installed by an older Ignition get its fixed files (the ViceHook bridge) as soon as this one opens,
             // also for a game started from larp's own scripts later (the game's own copy is in use while it runs)
-            try { new ModInstaller(pkg, () => null).RefreshBundled(); } catch { }
+            if (!ManagedClient.Owns(pkg)) try { new ModInstaller(pkg, () => null).RefreshBundled(); } catch { }
+            else try
+            {
+                if (!ManagedClient.Running() && File.Exists(Path.Combine(pkg.Root, "installed-mods.json")))
+                    ManagedModTransaction.Run(pkg, () => new ModInstaller(pkg, () => null).RefreshBundled());
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Installed mod files"); return; }
             try { HiddenCursor.Show(); } catch { } // pointers a crash left blank
-            try { ModsHold.Release(pkg); } catch { } // a start without mods the launcher was closed during
+            if (!ManagedClient.Owns(pkg)) try { ModsHold.Release(pkg); } catch { }
             bool play = !fresh && Environment.GetCommandLineArgs().Skip(1).Any(a => a.Equals(Tools.PlayArg, StringComparison.OrdinalIgnoreCase));
+            bool compile = ManagedClient.Selected && Environment.GetCommandLineArgs().Skip(1).Any(a => a.Equals("--precompile", StringComparison.OrdinalIgnoreCase));
+            if (expectedAccount != null && play == compile) return;
             if (carried != null) L.Load(LanguageIn(root)); // the language chosen in the other install
-            var form = new MainForm(pkg) { FreshInstall = fresh, Headless = play, CarriedFrom = carried };
+            var form = new MainForm(pkg) { FreshInstall = fresh, Headless = play || compile, CarriedFrom = carried, ExpectedAccount = expectedAccount, PrecompileShortcut = compile };
             string reopen = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => a.StartsWith(Tools.ReopenArg + "=", StringComparison.OrdinalIgnoreCase));
             if (!play && reopen != null && MainForm.ParseReopen(reopen.Substring(Tools.ReopenArg.Length + 1), out var at, out bool max))
             {
@@ -145,8 +179,8 @@ namespace Ignition
         public readonly string Root;
         public string Bin => Path.Combine(Root, "bin");
         public string LarpExe => Path.Combine(Bin, "larp.exe");
-        public string GameDirFile => Path.Combine(Root, "game-dir.txt");
-        public string OptionsIni => Path.Combine(Root, "options.ini");
+        public string GameDirFile => Path.Combine(ManagedClient.Owns(this) ? ManagedClient.Profile : Root, "game-dir.txt");
+        public string OptionsIni => Path.Combine(ManagedClient.Owns(this) ? ManagedClient.Profile : Root, "options.ini");
         public string LauncherIni => Path.Combine(Root, "launcher.ini");
         /// <summary>Darner, the other translation layer: darner\darner.exe, and the release it came from.</summary>
         public string DarnerDir => Path.Combine(Root, "darner");
@@ -159,9 +193,9 @@ namespace Ignition
         /// <summary>The layer's own exe: bin\larp.exe or darner\darner.exe.</summary>
         public string LayerExe => IsDarner ? DarnerExe : LarpExe;
         /// <summary>The shaders and the game's saves: in the package's folder for larp, in Darner's own folder for Darner.</summary>
-        public string CacheDir => IsDarner ? Darner.CacheDir() : Path.Combine(Root, "cache");
-        public string DataDir => Accounts.DataDir(this, IsDarner ? Darner.DataDir() : Path.Combine(Root, "data")); // the account's own (Accounts.cs)
-        public string LogsDir => Path.Combine(Root, "logs");
+        public string CacheDir => IsDarner ? Darner.CacheDir() : ManagedClient.Owns(this) ? ManagedClient.CacheDir() : Path.Combine(Root, "cache");
+        public string DataDir => Accounts.DataDir(this, IsDarner ? Darner.DataDir() : Path.Combine(ManagedClient.Owns(this) ? ManagedClient.Profile : Root, "data"));
+        public string LogsDir => Path.Combine(ManagedClient.Owns(this) ? ManagedClient.Profile : Root, "logs");
         public string LogFile => Path.Combine(LogsDir, "play.log");
         public string BuildFile => Path.Combine(Root, "BUILD.txt");
         public string ReadmeFile => Path.Combine(Root, "README.txt");
@@ -182,7 +216,7 @@ namespace Ignition
         public Package(string root)
         {
             Root = root;
-            Layer = LayerIn(root);
+            Layer = ManagedClient.Same(root, ManagedClient.Runtime) ? "larp" : LayerIn(root);
         }
 
         Package(string root, string layer) { Root = root; Layer = layer; }
@@ -285,7 +319,8 @@ namespace Ignition
         /// <summary>The launcher's own folder if bin\larp.exe or darner\darner.exe is under it, or its parent when run from bin\.</summary>
         public static string FindRoot()
         {
-            string dir = Path.GetDirectoryName(typeof(Package).Assembly.Location);
+            if (ManagedClient.Selected) return ManagedClient.Runtime;
+            string dir = ManagedClient.Standalone ? ManagedClient.StandaloneRoot : Path.GetDirectoryName(typeof(Package).Assembly.Location);
             if (File.Exists(Path.Combine(dir, "bin", "larp.exe")) || File.Exists(Path.Combine(dir, "darner", Darner.ExeName))) return dir;
             string parent = Path.GetDirectoryName(dir);
             if (parent != null && File.Exists(Path.Combine(dir, "larp.exe"))) return parent;
@@ -302,12 +337,22 @@ namespace Ignition
             return first.Trim().Trim('﻿').Trim('"');
         }
 
-        public void WriteGameDir(string dir) => File.WriteAllText(GameDirFile, dir + "\r\n", Utf8);
+        public void WriteGameDir(string dir)
+        {
+            if (ManagedClient.Owns(this)) throw new IOException("Set the game folder through the VI-Clients profile configuration.");
+            File.WriteAllText(GameDirFile, dir + "\r\n", Utf8);
+        }
 
         public string BuildInfo()
         {
             try
             {
+                if (ManagedClient.Owns(this))
+                {
+                    string manifest = Path.Combine(ManagedClient.Profile, "SHA256SUMS.txt");
+                    string line = File.ReadLines(manifest).FirstOrDefault(s => s.EndsWith("  bin/larp.exe", StringComparison.OrdinalIgnoreCase));
+                    return line != null && line.Length >= 12 ? "VI-Clients Merged (" + line.Substring(0, 12) + ")" : "VI-Clients Merged";
+                }
                 if (!File.Exists(BuildFile)) return "";
                 var lines = File.ReadAllLines(BuildFile);
                 string first = (lines.FirstOrDefault() ?? "").Trim();
@@ -388,6 +433,7 @@ namespace Ignition
         /// <summary>Sets keys in an ini file in place: its comments and other lines are kept.</summary>
         public static void WriteIni(string path, IDictionary<string, string> values)
         {
+            ManagedModTransaction.Before(path);
             var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
             foreach (var kv in values)
             {

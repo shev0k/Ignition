@@ -143,7 +143,7 @@ namespace Ignition
                 parts.AddRange(mods.Select(m => m.Name + (string.IsNullOrEmpty(m.Version) ? "" : " " + m.Version) + (m.Off ? " (off)" : "")));
                 if (reshade) parts.Add("ReShade " + (ReShade.InstalledVersion(pkg)?.ToString() ?? "?") + (ReShade.Enabled(pkg) ? "" : " (off)"));
                 sb.AppendLine("Mods: " + string.Join(", ", parts) + (noMods ? "; started without mods" : ""));
-                foreach (var log in new[] { Path.Combine(pkg.ModBin, "vise.log"), Path.Combine(pkg.ModsFolder, "ViceHook.log") })
+                foreach (var log in new[] { Path.Combine(Vise.Folder(pkg), "vise.log"), Path.Combine(pkg.ModsFolder, "ViceHook.log") })
                 {
                     var last = LastLines(log, 5);
                     if (last.Count == 0) continue;
@@ -213,7 +213,7 @@ namespace Ignition
         public static List<string> CacheDirs(Package pkg)
         {
             var dirs = new List<string> { pkg.CacheDir };
-            if (pkg.IsDarner) return dirs; // Darner's own cache folder (its clear-shaders clears it)
+            if (pkg.IsDarner || ManagedClient.Owns(pkg)) return dirs;
             void add(string d)
             {
                 if (string.IsNullOrWhiteSpace(d)) return;
@@ -250,32 +250,35 @@ namespace Ignition
 
         public static string BackupDir(Package pkg) => Path.Combine(pkg.Root, "backups");
         /// <summary>larp's saves as saves-(time).zip, Darner's (its own data folder) as darner-saves-(time).zip: ten of each kept.</summary>
-        static string BackupPrefix(Package pkg) => pkg.IsDarner ? "darner-saves-" : "saves-";
+        static string BackupPrefix(Package pkg, string accountId = null) => ManagedClient.Owns(pkg) ? "merged-" + (accountId ?? Accounts.CurrentId(pkg)) + "-saves-" : pkg.IsDarner ? "darner-saves-" : "saves-";
         const int KeepBackups = 10;
 
         /// <summary>Zips data\ (the game's saves and settings) into backups\saves-....zip and keeps the newest ten.
         /// Returns the zip, or null when there is nothing to back up.</summary>
-        public static string BackupSaves(Package pkg)
+        public static string BackupSaves(Package pkg) => BackupSaves(pkg, pkg.DataDir, Accounts.CurrentId(pkg));
+
+        internal static string BackupSaves(Package pkg, string data, string accountId)
         {
-            if (!Directory.Exists(pkg.DataDir) || !Directory.EnumerateFileSystemEntries(pkg.DataDir).Any()) return null;
+            if (!Directory.Exists(data) || !Directory.EnumerateFileSystemEntries(data).Any()) return null;
             string dir = BackupDir(pkg);
             Directory.CreateDirectory(dir);
-            string zip = Path.Combine(dir, BackupPrefix(pkg) + DateTime.Now.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture) + ".zip");
+            string zip = Path.Combine(dir, BackupPrefix(pkg, accountId) + DateTime.Now.ToString("yyyy-MM-dd-HHmmss-fffffff", CultureInfo.InvariantCulture) + ".zip");
             string part = zip + ".part";
             if (File.Exists(part)) File.Delete(part);
-            ZipFile.CreateFromDirectory(pkg.DataDir, part, CompressionLevel.Fastest, false);
+            if (ManagedClient.Owns(pkg)) ManagedSaveBackup.Create(data, part);
+            else ZipFile.CreateFromDirectory(data, part, CompressionLevel.Fastest, false);
             File.Move(part, zip);
-            foreach (var old in Backups(pkg).Skip(KeepBackups)) try { old.Delete(); } catch { }
+            foreach (var old in Backups(pkg, accountId).Skip(KeepBackups)) try { old.Delete(); } catch { }
             return zip;
         }
 
         /// <summary>The save backups, newest first.</summary>
-        public static List<FileInfo> Backups(Package pkg)
+        public static List<FileInfo> Backups(Package pkg, string accountId = null)
         {
             try
             {
                 var d = new DirectoryInfo(BackupDir(pkg));
-                return d.Exists ? d.GetFiles(BackupPrefix(pkg) + "*.zip").OrderByDescending(f => f.Name, StringComparer.Ordinal).ToList() : new List<FileInfo>();
+                return d.Exists ? d.GetFiles(BackupPrefix(pkg, accountId) + "*.zip").OrderByDescending(f => f.Name, StringComparer.Ordinal).ToList() : new List<FileInfo>();
             }
             catch { return new List<FileInfo>(); }
         }
@@ -406,7 +409,7 @@ namespace Ignition
                 var t = lnk.GetType();
                 void Set(string name, object value) => t.InvokeMember(name, System.Reflection.BindingFlags.SetProperty, null, lnk, new[] { value });
                 Set("TargetPath", Exe);
-                Set("Arguments", args);
+                Set("Arguments", (ManagedClient.Standalone ? "--independent " : ManagedClient.Selected ? "--merged " : "") + args);
                 Set("WorkingDirectory", Path.GetDirectoryName(Exe));
                 Set("IconLocation", icon);
                 Set("Description", description);

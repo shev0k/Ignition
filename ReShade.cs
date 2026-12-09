@@ -14,6 +14,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace Ignition
 {
@@ -102,6 +103,7 @@ namespace Ignition
             byte[] dll = ReShade64From(file);
             bool wasOff = File.Exists(DllOff(p)) && !File.Exists(Dll(p));
             string target = wasOff ? DllOff(p) : Dll(p), part = target + ".part";
+            ManagedModTransaction.Before(target); ManagedModTransaction.Before(part);
             File.WriteAllBytes(part, dll);
             if (!IsReShade(part)) { File.Delete(part); throw new InvalidDataException(L.T("The download from reshade.me isn't ReShade.")); }
             if (File.Exists(target)) File.Delete(target);
@@ -192,6 +194,8 @@ namespace Ignition
         {
             string from = on ? DllOff(p) : Dll(p), to = on ? Dll(p) : DllOff(p);
             if (!IsReShade(from)) return;
+            if (File.Exists(to) && ManagedClient.Owns(p)) throw new IOException("A file already occupies the destination. Preserve or move it first: " + to);
+            ManagedModTransaction.Before(from); ManagedModTransaction.Before(to);
             if (File.Exists(to)) File.Delete(to);
             File.Move(from, to);
         }
@@ -199,6 +203,15 @@ namespace Ignition
         /// <summary>Takes ReShade out of bin\: its DLL, settings, log, effects and looks go to the Recycle Bin.</summary>
         public static void Uninstall(Package p)
         {
+            if (ManagedClient.Owns(p))
+            {
+                if (Directory.Exists(Manifests(p)))
+                    foreach (string manifest in Directory.GetFiles(Manifests(p), "*.txt"))
+                        RemoveEffects(p, manifest);
+                foreach (string dll in new[] { Dll(p), DllOff(p) })
+                    if (IsReShade(dll)) { ManagedModTransaction.Before(dll); Recycle(dll); }
+                return; // the player owns their settings, edited effects and presets
+            }
             foreach (string f in new[] { Dll(p), DllOff(p) }) if (IsReShade(f)) Recycle(f);
             foreach (string f in new[] { Ini(p), Path.Combine(p.ModBin, "ReShadePreset.ini"), Path.Combine(p.ModBin, "ReShade.log") }) if (File.Exists(f)) Recycle(f);
             foreach (string d in new[] { Shaders(p), Looks(p) }) if (Directory.Exists(d)) Recycle(d);
@@ -286,6 +299,7 @@ namespace Ignition
                     lines.Insert(last, line);
                 }
             }
+            ManagedModTransaction.Before(path);
             File.WriteAllText(path, string.Join("\r\n", lines) + "\r\n", Utf8);
         }
 
@@ -385,11 +399,21 @@ namespace Ignition
                 foreach (string deny in e.DenyEffectFiles)
                     foreach (string f in Directory.GetFiles(fxDir, deny, SearchOption.AllDirectories)) File.Delete(f);
                 var copied = new List<string>();
-                Copy(fxDir, Path.GetFullPath(Path.Combine(p.ModBin, e.InstallPath)), p.ModBin, copied, cancel);
+                var hashes = ManagedClient.Owns(p) ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) : null;
+                string manifest = Path.Combine(Manifests(p), e.Key + ".txt");
+                var prior = hashes == null ? null : EffectHashes(manifest);
+                Copy(fxDir, Path.GetFullPath(Path.Combine(p.ModBin, e.InstallPath)), p, copied, hashes, prior, manifest, cancel);
                 if (texDir != null && e.TextureInstallPath != null && !texDir.StartsWith(fxDir + "\\", StringComparison.OrdinalIgnoreCase))
-                    Copy(texDir, Path.GetFullPath(Path.Combine(p.ModBin, e.TextureInstallPath)), p.ModBin, copied, cancel);
+                    Copy(texDir, Path.GetFullPath(Path.Combine(p.ModBin, e.TextureInstallPath)), p, copied, hashes, prior, manifest, cancel);
                 Directory.CreateDirectory(Manifests(p));
-                File.WriteAllLines(Path.Combine(Manifests(p), e.Key + ".txt"), copied, Utf8);
+                if (hashes != null)
+                {
+                    if (File.Exists(manifest)) RemoveEffects(p, manifest, new HashSet<string>(copied, StringComparer.OrdinalIgnoreCase));
+                    ManagedModTransaction.Before(manifest + ".json");
+                    File.WriteAllText(manifest + ".json", new JavaScriptSerializer().Serialize(hashes), Utf8);
+                }
+                ManagedModTransaction.Before(manifest);
+                File.WriteAllLines(manifest, copied, Utf8);
             }
             finally
             {
@@ -398,8 +422,16 @@ namespace Ignition
             }
         }
 
-        static void Copy(string from, string to, string bin, List<string> copied, CancellationToken cancel)
+        static Dictionary<string, string> EffectHashes(string manifest)
         {
+            string path = ManagedOverlay.CheckedPath(manifest + ".json");
+            return File.Exists(path) ? new Dictionary<string, string>(new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(File.ReadAllText(path)), StringComparer.OrdinalIgnoreCase)
+                                     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        static void Copy(string from, string to, Package pkg, List<string> copied, Dictionary<string, string> hashes, Dictionary<string, string> prior, string manifest, CancellationToken cancel)
+        {
+            string bin = pkg.ModBin;
             string root = Path.GetFullPath(Path.Combine(bin, "reshade-shaders")) + "\\";
             foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
             {
@@ -407,26 +439,72 @@ namespace Ignition
                 if (NeverCopied.Contains(Path.GetExtension(f).ToLowerInvariant())) continue;
                 string dest = Path.GetFullPath(Path.Combine(to, f.Substring(from.Length).TrimStart('\\')));
                 if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+                if (ManagedClient.Under(dest, Manifests(pkg))) throw new IOException("An effect package cannot replace its own receipts.");
+                string relative = dest.Substring(bin.TrimEnd('\\').Length + 1);
+                if (hashes != null)
+                {
+                    ManagedOverlay.CheckedPath(dest);
+                    string incoming = ModInstaller.HashFile(f);
+                    if (File.Exists(dest))
+                    {
+                        string current = ModInstaller.HashFile(dest);
+                        if (!prior.TryGetValue(relative, out string expected))
+                        {
+                            if (current != incoming) throw new IOException("An existing effect uses this path. Preserve or move it first: " + dest);
+                            // Identical files may belong to another package or to the player. A package only
+                            // takes ownership if another installed package already records the same bytes.
+                            if (Directory.Exists(Manifests(pkg)) && Directory.GetFiles(Manifests(pkg), "*.txt")
+                                .Any(m => EffectHashes(m).TryGetValue(relative, out string h) && h == incoming))
+                                hashes[relative] = incoming;
+                            copied.Add(relative);
+                            continue;
+                        }
+                        if (current != expected) throw new IOException("This installed effect has changed. Preserve or move it first: " + dest);
+                        if (current != incoming && Directory.GetFiles(Manifests(pkg), "*.txt").Any(m =>
+                            !ManagedClient.Same(m, manifest) && File.ReadAllLines(m).Contains(relative, StringComparer.OrdinalIgnoreCase)))
+                            throw new IOException("Another effect package owns " + dest);
+                    }
+                    hashes[relative] = incoming;
+                }
+                ManagedModTransaction.Before(dest);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 File.Copy(f, dest, true);
-                copied.Add(dest.Substring(bin.TrimEnd('\\').Length + 1));
+                copied.Add(relative);
             }
         }
 
         /// <summary>Takes a package's files out (those another installed package also brought stay).</summary>
         public static void RemovePackage(Package p, EffectPackage e)
         {
-            string manifest = Path.Combine(Manifests(p), e.Key + ".txt");
+            RemoveEffects(p, Path.Combine(Manifests(p), e.Key + ".txt"));
+        }
+
+        static void RemoveEffects(Package p, string manifest, HashSet<string> retained = null)
+        {
             if (!File.Exists(manifest)) return;
+            var hashes = ManagedClient.Owns(p) ? EffectHashes(manifest) : null;
             var others = new HashSet<string>(Directory.GetFiles(Manifests(p), "*.txt")
                 .Where(m => !m.Equals(manifest, StringComparison.OrdinalIgnoreCase)).SelectMany(File.ReadAllLines), StringComparer.OrdinalIgnoreCase);
             foreach (string rel in File.ReadAllLines(manifest))
             {
-                if (others.Contains(rel) || rel.Contains("..")) continue;
-                string f = Path.Combine(p.ModBin, rel);
-                try { if (File.Exists(f)) File.Delete(f); } catch { }
+                if (others.Contains(rel) || retained?.Contains(rel) == true || rel.Contains("..")) continue;
+                string f = Path.GetFullPath(Path.Combine(p.ModBin, rel));
+                if (!ManagedClient.Under(f, Shaders(p)) || ManagedClient.Under(f, Manifests(p))) throw new IOException("Invalid effect package path: " + rel);
+                if (hashes != null)
+                {
+                    ManagedOverlay.CheckedPath(f);
+                    if (!File.Exists(f) || !hashes.TryGetValue(rel, out string expected) || expected != ModInstaller.HashFile(f)) continue;
+                }
+                ManagedModTransaction.Before(f);
+                if (File.Exists(f)) File.Delete(f);
             }
+            ManagedModTransaction.Before(manifest);
             File.Delete(manifest);
+            if (hashes != null && File.Exists(manifest + ".json"))
+            {
+                ManagedModTransaction.Before(manifest + ".json");
+                File.Delete(manifest + ".json");
+            }
         }
 
         // ---------------------------------------------------------------- looks
@@ -455,6 +533,7 @@ namespace Ignition
             string file = Path.GetFullPath(Path.Combine(p.ModBin, LookFile(id)));
             if (!File.Exists(file))
             {
+                ManagedModTransaction.Before(file);
                 Directory.CreateDirectory(Looks(p));
                 File.WriteAllText(file, LookText(id), Utf8);
             }

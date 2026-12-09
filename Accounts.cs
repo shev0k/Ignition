@@ -32,12 +32,12 @@ namespace Ignition
         static string current; // the account in use, read from launcher.ini once
 
         static string Home(Package pkg) => Path.Combine(pkg.Root, "accounts");
-        static bool ValidId(string id) => Regex.IsMatch(id ?? "", "^[a-z0-9]{1,32}$");
+        internal static bool ValidId(string id) => Regex.IsMatch(id ?? "", "^[a-z0-9]{1,32}$");
 
         /// <summary>The id of the account in use: launcher.ini's account=, or the default one.</summary>
         public static string CurrentId(Package pkg)
         {
-            if (current == null)
+            if (current == null || ManagedClient.Owns(pkg))
             {
                 string id = Package.ReadIni(pkg.LauncherIni).TryGetValue("account", out string v) ? v.Trim() : "";
                 current = id != DefaultId && ValidId(id) && Directory.Exists(Path.Combine(Home(pkg), id)) ? id : DefaultId;
@@ -134,6 +134,14 @@ namespace Ignition
 
         public static void Use(Package pkg, string id)
         {
+            using var lease = ManagedSaveBackup.Lock(pkg);
+            if (ManagedClient.Owns(pkg) && (!ValidId(id) || id != DefaultId && !Directory.Exists(ManagedOverlay.CheckedPath(Path.Combine(Home(pkg), id)))))
+                throw new IOException("The selected account is no longer available.");
+            Select(pkg, id);
+        }
+
+        static void Select(Package pkg, string id)
+        {
             Package.WriteIni(pkg.LauncherIni, new Dictionary<string, string> { ["account"] = id });
             current = id;
         }
@@ -143,10 +151,17 @@ namespace Ignition
         public static string Delete(Package pkg, Account a)
         {
             if (a.IsDefault) throw new InvalidOperationException("The first account can't be deleted.");
+            using var lease = ManagedSaveBackup.Lock(pkg);
+            if (ManagedClient.Owns(pkg))
+            {
+                if (!ValidId(a.Id) || !ManagedClient.Same(ManagedOverlay.CheckedPath(a.Dir), Path.Combine(Home(pkg), a.Id)))
+                    throw new IOException("Invalid managed account.");
+                Tools.BackupSaves(pkg, Path.Combine(a.Dir, "data"), a.Id);
+            }
             string to = Path.Combine(Tools.BackupDir(pkg), "accounts", a.Id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(Path.GetDirectoryName(to));
             if (Directory.Exists(a.Dir)) Directory.Move(a.Dir, to);
-            if (CurrentId(pkg) == a.Id) Use(pkg, DefaultId);
+            if (CurrentId(pkg) == a.Id) Select(pkg, DefaultId);
             return to;
         }
     }

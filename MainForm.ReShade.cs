@@ -234,7 +234,7 @@ namespace Ignition
         /// they'd be overwritten.</summary>
         bool ReShadeWaits()
         {
-            if (game == null) return false;
+            if (!IsProfileRunning()) return false;
             SayReShade(L.T("Stop the game first, because ReShade reads its settings when the game starts."), Theme.Bad);
             ShowReShade();
             return true;
@@ -252,7 +252,7 @@ namespace Ignition
         {
             if (rsSetting || picker.Index >= keys.Length) { ShowReShade(); return; } // "set in the game" isn't a key to pick
             if (ReShadeWaits()) return;
-            try { ReShade.SetKey(pkg, name, keys[picker.Index].Key); SayReShade(L.T("Saved. ReShade uses it the next time the game starts."), Theme.Good); }
+            try { ManagedModTransaction.Run(pkg, () => ReShade.SetKey(pkg, name, keys[picker.Index].Key)); SayReShade(L.T("Saved. ReShade uses it the next time the game starts."), Theme.Good); }
             catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }
             ShowReShade();
         }
@@ -261,7 +261,7 @@ namespace Ignition
         {
             if (rsSetting) return;
             if (ReShadeWaits()) return;
-            try { ReShade.Set(ReShade.Ini(pkg), section, key, value); SayReShade(L.T("Saved. ReShade uses it the next time the game starts."), Theme.Good); }
+            try { ManagedModTransaction.Run(pkg, () => ReShade.Set(ReShade.Ini(pkg), section, key, value)); SayReShade(L.T("Saved. ReShade uses it the next time the game starts."), Theme.Good); }
             catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }
             ShowReShade();
         }
@@ -285,7 +285,7 @@ namespace Ignition
             ShowReShade();
             SayReShade("", Theme.DialogText);
             var token = CancellationToken.None;
-            Task.Run(() => work(token)).ContinueWith(t =>
+            Task.Run(() => ManagedModTransaction.Run(pkg, () => work(token))).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
                 BeginInvoke((Action)(() =>
@@ -327,9 +327,10 @@ namespace Ignition
                 Log("ReShade " + latest.Version + " installed in " + ReShade.FolderName(pkg) + " as dxgi.dll");
                 EnsurePackage(ReShade.Standard, token);
                 EnsurePackage(ReShade.SweetFX, token);
-                if (first) ReShade.SetLook(pkg, "sharp"); // set up with a look to start with: Sharper
+                if (first) ReShade.SetLook(pkg, ManagedClient.Owns(pkg) ? "none" : "sharp");
                 if (IsHandleCreated) BeginInvoke((Action)(() => { var l = rsPackageList; if (l != null && rsPackageBoxes.Count == 0) FillReShadePackages(l); }));
-            }, first ? L.T("ReShade is installed with the Sharper look. Press Home in the game to open its menu.")
+            }, first && ManagedClient.Owns(pkg) ? L.T("ReShade is installed without a preset. Select a look here or press Home in the game.")
+                     : first ? L.T("ReShade is installed with the Sharper look. Press Home in the game to open its menu.")
                      : L.T("ReShade is installed. The game uses it the next time it starts."));
         }
 
@@ -339,8 +340,7 @@ namespace Ignition
             bool on = !ReShade.Enabled(pkg);
             try
             {
-                ReShade.SetEnabled(pkg, on);
-                ReShade.ForgetPause(pkg);
+                ManagedModTransaction.Run(pkg, () => { ReShade.SetEnabled(pkg, on); ReShade.ForgetPause(pkg); });
                 SayReShade(on ? L.T("ReShade is on. The game uses it the next time it starts.") : L.T("ReShade is off: the game starts without it."), Theme.Good);
             }
             catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }
@@ -351,9 +351,10 @@ namespace Ignition
         {
             if (reshadeBusy || ReShadeWaits()) return;
             if (Dialog.Show(this, L.T("Uninstall ReShade?"),
-                    L.F("Ignition moves ReShade, its settings, effects and looks out of {0} to the Recycle Bin. The game starts without it.", ReShade.FolderName(pkg)),
+                    ManagedClient.Owns(pkg) ? L.T("Remove ReShade and its installed effects? Your edited effects, settings and presets stay in the profile.")
+                    : L.F("Ignition moves ReShade, its settings, effects and looks out of {0} to the Recycle Bin. The game starts without it.", ReShade.FolderName(pkg)),
                     new[] { L.T("Cancel"), L.T("Uninstall") }) != 1) return;
-            try { ReShade.Uninstall(pkg); ReShade.ForgetPause(pkg); Log("ReShade uninstalled"); SayReShade(L.T("ReShade is uninstalled."), Theme.Good); }
+            try { ManagedModTransaction.Run(pkg, () => { ReShade.Uninstall(pkg); ReShade.ForgetPause(pkg); }); Log("ReShade uninstalled"); SayReShade(L.T("ReShade is uninstalled."), Theme.Good); }
             catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }
             ShowReShade();
         }
@@ -369,7 +370,7 @@ namespace Ignition
                 RunReShade(token => { EnsurePackage(ReShade.SweetFX, token); ReShade.SetLook(pkg, id); }, done);
             else
             {
-                try { ReShade.SetLook(pkg, id); SayReShade(done, Theme.Good); }
+                try { ManagedModTransaction.Run(pkg, () => ReShade.SetLook(pkg, id)); SayReShade(done, Theme.Good); }
                 catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }
                 ShowReShade();
             }
@@ -385,10 +386,9 @@ namespace Ignition
             {
                 try
                 {
-                    ReShade.RemovePackage(pkg, p); Log("ReShade: " + p.Name + " removed");
-                    // the looks are made of SweetFX's effects: without it, the look in use would show nothing
                     bool lookGone = p.Name == ReShade.SweetFX && ReShade.LookNeedsSweetFX(ReShade.CurrentLook(pkg));
-                    if (lookGone) ReShade.SetLook(pkg, "none");
+                    ManagedModTransaction.Run(pkg, () => { ReShade.RemovePackage(pkg, p); if (lookGone) ReShade.SetLook(pkg, "none"); });
+                    Log("ReShade: " + p.Name + " removed");
                     SayReShade(L.F("{0} is taken out.", p.Name) + (lookGone ? " " + L.T("The look is now None, because the other looks need its effects.") : ""), Theme.Good);
                 }
                 catch (Exception ex) { SayReShade(ex.Message, Theme.Bad); }

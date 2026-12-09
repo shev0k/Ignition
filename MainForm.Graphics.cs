@@ -208,6 +208,14 @@ namespace Ignition
         /// is a choice.</summary>
         void AddGameGraphics(Action<Control> add)
         {
+            if (ManagedClient.Owns(pkg))
+            {
+                var button = Pill(L.T("IN-GAME SETTINGS (F10)"));
+                button.Click += (s, e) => OpenManagedAction("--ignition-settings");
+                add(button);
+                add(Note(L.T("Open the merged settings editor for this account. Its rows come from the deployed client's F10 menu.")));
+                return;
+            }
             string file = GameSettingsFile();
             var now = ReadSectioned(file);
             var segs = new Dictionary<string, (IChoice Seg, string[] Values)>();

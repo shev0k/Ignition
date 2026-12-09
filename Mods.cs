@@ -288,7 +288,7 @@ namespace Ignition
     }
 
     /// <summary>Installs and uninstalls catalog mods, and remembers what each one changed.</summary>
-    sealed class ModInstaller
+    sealed partial class ModInstaller
     {
         readonly Package pkg;
         readonly Func<string> gameDir;
@@ -335,15 +335,13 @@ namespace Ignition
 
         public bool IsOff(string id) => ReadRecords().TryGetValue(id, out var r) && r.Off;
 
-        /// <summary>A file that comes with Ignition (bridge\vicehook-bridge.asi), or null. The build gzips them: plain DLLs
-        /// inside the exe made an antivirus model take Ignition for a dropper (Launcher.csproj).</summary>
+        /// <summary>A reviewed plugin shipped as an ordinary assembly resource, or null.</summary>
         static byte[] Bundled(string name)
         {
-            using (var s = typeof(ModInstaller).Assembly.GetManifestResourceStream("mods/" + name + ".gz"))
+            using (var s = typeof(ModInstaller).Assembly.GetManifestResourceStream("mods/" + name))
             {
                 if (s == null) return null;
-                using (var z = new GZipStream(s, CompressionMode.Decompress))
-                using (var m = new MemoryStream()) { z.CopyTo(m); return m.ToArray(); }
+                using (var m = new MemoryStream()) { s.CopyTo(m); return m.ToArray(); }
             }
         }
 
@@ -361,20 +359,27 @@ namespace Ignition
         public void RefreshBundled()
         {
             var asm = typeof(ModInstaller).Assembly;
-            foreach (string res in asm.GetManifestResourceNames().Where(n => n.StartsWith("mods/", StringComparison.Ordinal) && n.EndsWith(".gz", StringComparison.Ordinal)))
+            var records = ReadRecords();
+            bool changed = false;
+            foreach (string res in asm.GetManifestResourceNames().Where(n => n.StartsWith("mods/", StringComparison.Ordinal) && n.EndsWith(".asi", StringComparison.OrdinalIgnoreCase)))
             {
-                string bn = res.Substring("mods/".Length, res.Length - "mods/".Length - ".gz".Length);
+                string bn = res.Substring("mods/".Length);
                 byte[] ours = Bundled(bn);
-                foreach (var f in ReadRecords().Values.SelectMany(r => r.Files))
+                foreach (var record in records.Values)
+                foreach (var f in record.Files)
                 {
                     string name = Path.GetFileName(f[0]);
                     // in the load order a plugin is named NNN-<name>
                     if (!name.Equals(bn, StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(name, @"^\d+-" + Regex.Escape(bn) + "$", RegexOptions.IgnoreCase)) continue;
-                    foreach (string at in new[] { f[0], f.Length > 2 ? f[2] : null })
-                        if (at != null && File.Exists(at) && !File.ReadAllBytes(at).SequenceEqual(ours))
-                            File.WriteAllBytes(at, ours);
+                    string at = record.Off ? (f.Length > 2 ? f[2] : null) : f[0];
+                    if (at == null || !File.Exists(at) || File.ReadAllBytes(at).SequenceEqual(ours)) continue;
+                    CheckEdited(f, at);
+                    ManagedModTransaction.Before(at);
+                    File.WriteAllBytes(at, ours);
+                    if (f.Length > 5) { f[5] = HashFile(at); changed = true; }
                 }
             }
+            if (changed) WriteRecords(records);
         }
 
         Dictionary<string, Record> ReadRecords()
@@ -382,13 +387,29 @@ namespace Ignition
             try
             {
                 if (File.Exists(RecordFile))
-                    return new JavaScriptSerializer().Deserialize<Dictionary<string, Record>>(File.ReadAllText(RecordFile)) ?? new Dictionary<string, Record>();
+                {
+                    var records = new JavaScriptSerializer().Deserialize<Dictionary<string, Record>>(File.ReadAllText(RecordFile));
+                    if (records == null) throw new InvalidDataException("Invalid mod register: " + RecordFile);
+                    if (ManagedClient.Owns(pkg)) ValidateManagedRecords(records);
+                    return records;
+                }
             }
-            catch { }
+            catch when (!ManagedClient.Owns(pkg)) { }
             return new Dictionary<string, Record>();
         }
 
-        void WriteRecords(Dictionary<string, Record> r) => File.WriteAllText(RecordFile, new JavaScriptSerializer().Serialize(r), new UTF8Encoding(false));
+        void WriteRecords(Dictionary<string, Record> r)
+        {
+            ManagedModTransaction.Before(RecordFile);
+            string tmp = RecordFile + "." + Guid.NewGuid().ToString("N") + ".new";
+            try
+            {
+                File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(r), new UTF8Encoding(false));
+                if (File.Exists(RecordFile)) File.Replace(tmp, RecordFile, null);
+                else File.Move(tmp, RecordFile);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
 
         /// <summary>The installed version of a mod ("" when the catalog gave none), or null when it isn't installed.</summary>
         public string Installed(string id) => ReadRecords().TryGetValue(id, out var r) ? r.Version ?? "" : null;
@@ -404,16 +425,16 @@ namespace Ignition
             string baseDir;
             switch (head)
             {
-                case "plugins": baseDir = Path.Combine(pkg.ModBin, "plugins"); break;   // VISE's .asi mods
-                case "scripts": baseDir = Path.Combine(pkg.ModBin, "scripts"); break;   // VISE's .luau scripts
-                case "vfs": baseDir = Path.Combine(pkg.ModBin, "mods"); break;          // VISE's loose file overrides (mods/<mount>/..., mods/stream/)
+                case "plugins": baseDir = Path.Combine(Vise.Folder(pkg), "plugins"); break;
+                case "scripts": baseDir = Path.Combine(Vise.Folder(pkg), "scripts"); break;
+                case "vfs": baseDir = Path.Combine(Vise.Folder(pkg), "mods"); break;
                 case "mods": baseDir = pkg.ModsFolder; break;                        // the layer's own mods folder (larp's mods\, Darner's %LOCALAPPDATA%\darner\mods)
                 case "bin": baseDir = pkg.ModBin; break;
                 case "root": baseDir = pkg.Root; break;
                 case "saves":                                                         // the game's saves (a save mod); every save is backed up first
                     baseDir = Saves.Home(pkg);
                     if (baseDir == null) throw new InvalidOperationException(L.T("Start the game and save once first, because this mod goes next to your saves."));
-                    if (!savesBackedUp) { Tools.BackupSaves(pkg); savesBackedUp = true; }
+                    if (!ManagedClient.Owns(pkg) && !savesBackedUp) { Tools.BackupSaves(pkg); savesBackedUp = true; }
                     break;
                 case "game":
                     baseDir = gameDir();
@@ -446,19 +467,24 @@ namespace Ignition
 
         /// <summary>Downloads the mod and follows its steps. A mod already installed is taken out first.</summary>
         public void Install(ModInfo mod, Action<string> status, CancellationToken cancel)
+            => ManagedModTransaction.Run(pkg, () => InstallCore(mod, status, cancel));
+
+        void InstallCore(ModInfo mod, Action<string> status, CancellationToken cancel)
         {
+            if (ManagedClient.Owns(pkg)) CheckId(mod.Id);
             if (string.IsNullOrWhiteSpace(mod.Download)) throw new InvalidOperationException(L.T("This mod has no download right now. Try again later."));
             // an update keeps the mod's place in the load order, and stays off when it was off
             var before = ReadRecords();
             bool wasOff = before.TryGetValue(mod.Id, out var old) && old.Off, wasPaused = old != null && old.Paused;
             int order = old != null ? old.Order : before.Values.Select(r => r.Order).DefaultIfEmpty(0).Max() + 1;
-            if (old != null) Uninstall(mod.Id, false);
             status(L.T("Downloading…"));
             string url = mod.Download;
             string name = Path.GetFileName(new Uri(url).AbsolutePath);
             if (string.IsNullOrEmpty(name)) name = "download";
             string file = GitHub.Download(new GitHub.Asset { Name = mod.Id + "-" + name, Url = url }, p => status(L.F("Downloading… {0}%", (int)(p * 100))), cancel);
             status(L.T("Installing…"));
+            cancel.ThrowIfCancellationRequested();
+            if (old != null) Uninstall(mod.Id, false);
             InstallFrom(mod, file, name, order, cancel);
             try { File.Delete(file); } catch { }
             ApplyOrder();
@@ -474,30 +500,33 @@ namespace Ignition
         {
             savesBackedUp = false;
             var rec = new Record { Version = mod.Version, Name = mod.Name, Order = order };
-            string plugins = Path.GetFullPath(Path.Combine(pkg.ModBin, "plugins")).TrimEnd('\\');
+            string plugins = Path.GetFullPath(Path.Combine(Vise.Folder(pkg), "plugins")).TrimEnd('\\');
+            var records = ReadRecords();
             // a step with "name": "own" keeps its plugins' own names: a plugin that finds its other files by its
             // own name (Modmee's modmee.asi loads modmee_core\modmee_core.dll) breaks as NNN-modmee.asi
             bool ownName = false;
             // writes one file of the mod, keeping a copy of the file it replaces
             void Put(string target, Action<string> write)
             {
+                if (ManagedClient.Owns(pkg)) { CheckTarget(target); CheckOwnership(records, target); }
+                ManagedModTransaction.Before(target);
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 string backup = null;
                 bool again = rec.Files.Any(x => x[0].Equals(target, StringComparison.OrdinalIgnoreCase));
                 if (File.Exists(target) && !again)
                 {
                     backup = Path.Combine(BackupRoot, mod.Id, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(target));
+                    ManagedModTransaction.Before(backup);
                     Directory.CreateDirectory(Path.GetDirectoryName(backup));
                     File.Copy(target, backup, true);
                 }
-                write(target);
-                if (again) return;
                 // a plugin of its own (not one replacing a file) takes its place in the load order
                 bool ordered = backup == null && !ownName && target.EndsWith(".asi", StringComparison.OrdinalIgnoreCase)
                                && string.Equals(Path.GetDirectoryName(target).TrimEnd('\\'), plugins, StringComparison.OrdinalIgnoreCase);
-                rec.Files.Add(new[] { target, backup, null, ordered ? Path.GetFileName(target) : null });
+                if (!again) rec.Files.Add(new[] { target, backup, null, ordered ? Path.GetFileName(target) : null, WasBaseFile(target) ? "base" : null, null });
+                write(target);
+                if (ManagedClient.Owns(pkg)) rec.Files.First(x => ManagedClient.Same(x[0], target))[5] = HashFile(target);
             }
-            var records = ReadRecords();
             try
             {
                 bool zip;
@@ -557,9 +586,11 @@ namespace Ignition
                             string path = Target(Convert.ToString(ini));
                             string section = step.TryGetValue("section", out object sec) ? Convert.ToString(sec) : null;
                             string key = Convert.ToString(step["key"]), value = step.TryGetValue("value", out object v) ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : "";
+                            if (ManagedClient.Owns(pkg)) { CheckTarget(path); CheckOwnership(records, path, section, key); }
                             string old = IniGet(path, section, key);
                             var had = rec.Ini.FirstOrDefault(x => x[0] == path && x[1] == section && x[2] == key);
-                            if (had == null) rec.Ini.Add(new[] { path, section, key, old, value });
+                            string baseline = ManagedBase(path);
+                            if (had == null) rec.Ini.Add(new[] { path, section, key, old, value, baseline != null && old == IniGet(baseline, section, key) ? "base" : null });
                             else had[4] = value;
                             IniSet(path, section, key, value);
                         }
@@ -579,7 +610,7 @@ namespace Ignition
         }
 
         /// <summary>Takes out what the mod's install wrote and puts back what it replaced.</summary>
-        public void Uninstall(string id) => Uninstall(id, true);
+        public void Uninstall(string id) => ManagedModTransaction.Run(pkg, () => Uninstall(id, true));
 
         bool InBin(string path) => Path.GetFullPath(path).StartsWith(Path.GetFullPath(pkg.ModBin).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
 
@@ -636,13 +667,18 @@ namespace Ignition
             if (!records.TryGetValue(id, out var rec)) return;
             foreach (var f in Enumerable.Reverse(rec.Files))
             {
-                try { if (File.Exists(f[0])) File.Delete(f[0]); } catch { }
-                if (f.Length > 1 && f[1] != null && File.Exists(f[1])) { File.Copy(f[1], f[0], true); try { File.Delete(f[1]); } catch { } }
+                CheckEdited(f, f[0]);
+                ManagedModTransaction.Before(f[0]);
+                if (f.Length > 1 && f[1] != null) ManagedModTransaction.Before(f[1]);
+                if (File.Exists(f[0])) File.Delete(f[0]);
+                RestoreOriginal(f);
+                if (f.Length > 1 && f[1] != null && File.Exists(f[1])) File.Delete(f[1]);
                 DropEmptyFolders(f[0]);
             }
             foreach (var i in Enumerable.Reverse(rec.Ini))
-                try { if (i[3] == null) IniRemove(i[0], i[1], i[2]); else IniSet(i[0], i[1], i[2], i[3]); } catch { }
-            try { string b = Path.Combine(BackupRoot, id); if (Directory.Exists(b)) Directory.Delete(b, true); } catch { }
+                RestoreIni(i);
+            string b = Path.Combine(BackupRoot, id);
+            if (Directory.Exists(b) && !Directory.EnumerateFileSystemEntries(b).Any()) Directory.Delete(b);
             records.Remove(id);
             WriteRecords(records);
             if (reorder) ApplyOrder();
@@ -652,8 +688,8 @@ namespace Ignition
         void DropEmptyFolders(string file)
         {
             // the places themselves stay, empty or not
-            var keep = new HashSet<string>(new[] { pkg.Root, pkg.Bin, pkg.ModBin, Path.Combine(pkg.Root, "mods"), pkg.ModsFolder, Path.Combine(pkg.ModBin, "plugins"),
-                                                   Path.Combine(pkg.ModBin, "scripts"), Path.Combine(pkg.ModBin, "mods"), gameDir() }
+            var keep = new HashSet<string>(new[] { pkg.Root, pkg.Bin, pkg.ModBin, Path.Combine(pkg.Root, "mods"), pkg.ModsFolder, Path.Combine(Vise.Folder(pkg), "plugins"),
+                                                   Path.Combine(Vise.Folder(pkg), "scripts"), Path.Combine(Vise.Folder(pkg), "mods"), gameDir() }
                                            .Where(x => !string.IsNullOrEmpty(x)).Select(x => Path.GetFullPath(x).TrimEnd('\\')), StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -667,6 +703,9 @@ namespace Ignition
         /// <summary>Turns an installed mod off (its files go to its backup folder, the files they replaced and the ini
         /// values it changed come back) or on again.</summary>
         public void SetEnabled(string id, bool on)
+            => ManagedModTransaction.Run(pkg, () => SetEnabledCore(id, on));
+
+        void SetEnabledCore(string id, bool on)
         {
             var records = ReadRecords();
             if (!records.TryGetValue(id, out var rec) || rec.Off == !on) return;
@@ -675,18 +714,20 @@ namespace Ignition
                 for (int i = rec.Files.Count - 1; i >= 0; i--)
                 {
                     var f = rec.Files[i] = Wide(rec.Files[i], 4);
+                    CheckEdited(f, f[0]);
+                    ManagedModTransaction.Before(f[0]);
                     if (File.Exists(f[0]))
                     {
                         string wait = Path.Combine(BackupRoot, id, "off", Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(f[0]));
+                        ManagedModTransaction.Before(wait);
                         Directory.CreateDirectory(Path.GetDirectoryName(wait));
                         File.Move(f[0], wait);
                         f[2] = wait;
                     }
-                    if (f[1] != null && File.Exists(f[1])) File.Copy(f[1], f[0], true);
-                    else DropEmptyFolders(f[0]);
+                    RestoreOriginal(f);
+                    DropEmptyFolders(f[0]);
                 }
-                foreach (var x in Enumerable.Reverse(rec.Ini))
-                    try { if (x[3] == null) IniRemove(x[0], x[1], x[2]); else IniSet(x[0], x[1], x[2], x[3]); } catch { }
+                foreach (var x in Enumerable.Reverse(rec.Ini)) RestoreIni(x);
             }
             else
             {
@@ -694,14 +735,30 @@ namespace Ignition
                 {
                     int i = rec.Files.IndexOf(raw);
                     var f = rec.Files[i] = Wide(raw, 4);
-                    if (f[2] == null || !File.Exists(f[2])) { f[2] = null; continue; }
+                    if (f[2] == null || !File.Exists(f[2]))
+                    {
+                        if (ManagedClient.Owns(pkg)) throw new IOException("Restore the missing disabled mod payload before changing " + f[0]);
+                        f[2] = null; continue;
+                    }
+                    CheckEdited(f, f[2]);
+                    if (ManagedClient.Owns(pkg)) CheckRestored(f[0], OriginalSource(f));
+                    ManagedModTransaction.Before(f[0]);
+                    ManagedModTransaction.Before(f[2]);
                     Directory.CreateDirectory(Path.GetDirectoryName(f[0]));
                     if (File.Exists(f[0])) File.Delete(f[0]); // the file it replaced: its backup keeps it
                     File.Move(f[2], f[0]);
                     f[2] = null;
                 }
                 foreach (var x in rec.Ini.Select(x => Wide(x, 5)))
-                    try { if (x[4] != null) IniSet(x[0], x[1], x[2], x[4]); } catch { }
+                {
+                    if (x[4] == null) continue;
+                    if (ManagedClient.Owns(pkg))
+                    {
+                        if (IniGet(x[0], x[1], x[2]) != OriginalIni(x)) throw new IOException("This setting changed while the mod was off: " + x[0] + " [" + x[1] + "] " + x[2]);
+                        IniSet(x[0], x[1], x[2], x[4]);
+                    }
+                    else try { IniSet(x[0], x[1], x[2], x[4]); } catch { }
+                }
             }
             rec.Off = !on;
             WriteRecords(records);
@@ -711,6 +768,9 @@ namespace Ignition
         /// <summary>VISE turned off (<paramref name="pause"/>): every mod that is on goes off too, mods VISE doesn't load
         /// itself included (a ViceHook mod in larp's mods\ folder), and is remembered. VISE back on: those come back.</summary>
         public void PauseAll(bool pause)
+            => ManagedModTransaction.Run(pkg, () => PauseAllCore(pause));
+
+        void PauseAllCore(bool pause)
         {
             foreach (var e in List())
             {
@@ -733,6 +793,9 @@ namespace Ignition
 
         /// <summary>Moves an installed mod up (-1) or down (+1) the load order.</summary>
         public void Move(string id, int by)
+            => ManagedModTransaction.Run(pkg, () => MoveCore(id, by));
+
+        void MoveCore(string id, int by)
         {
             var records = ReadRecords();
             var order = records.OrderBy(kv => kv.Value.Order).ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => kv.Key).ToList();
@@ -751,6 +814,7 @@ namespace Ignition
         {
             var records = ReadRecords();
             int n = 0;
+            var renames = new List<(string From, string To, bool Active)>();
             foreach (var kv in records.OrderBy(kv => kv.Value.Order).ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).ToList())
             {
                 var rec = kv.Value;
@@ -761,14 +825,17 @@ namespace Ignition
                     if (f[3] == null) continue;
                     string want = Path.Combine(Path.GetDirectoryName(f[0]), n.ToString("000") + "-" + f[3]);
                     if (string.Equals(want, f[0], StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!rec.Off && File.Exists(f[0]))
+                    if (ManagedClient.Owns(pkg)) renames.Add((f[0], want, !rec.Off));
+                    else if (!rec.Off && File.Exists(f[0]))
                     {
                         if (File.Exists(want)) continue; // a file of that name that isn't the mod's: left alone
+                        ManagedModTransaction.Before(f[0]); ManagedModTransaction.Before(want);
                         File.Move(f[0], want);
                     }
                     f[0] = want;
                 }
             }
+            if (renames.Count != 0) ReorderManagedFiles(renames);
             WriteRecords(records);
         }
 
@@ -809,6 +876,7 @@ namespace Ignition
 
         static void IniSet(string path, string section, string key, string value)
         {
+            ManagedModTransaction.Before(path);
             var lines = Lines(path);
             var (at, end) = Find(lines, section, key);
             string line = key + " = " + value;
@@ -821,6 +889,7 @@ namespace Ignition
 
         static void IniRemove(string path, string section, string key)
         {
+            ManagedModTransaction.Before(path);
             var lines = Lines(path);
             int at = Find(lines, section, key).Line;
             if (at < 0) return;
@@ -850,7 +919,7 @@ namespace Ignition
 
         static IEnumerable<string> Files(Package p)
         {
-            if (Vise.Enabled(p)) yield return Path.Combine(p.ModBin, "xinput1_4.dll"); // never another tool's xinput1_4.dll
+            if (!ManagedClient.Owns(p) && Vise.Enabled(p)) yield return Path.Combine(p.ModBin, "xinput1_4.dll");
             if (ReShade.Enabled(p)) yield return Path.Combine(p.ModBin, "dxgi.dll"); // never another tool's dxgi.dll
             if (p.IsDarner && Directory.Exists(p.ModsFolder))
                 foreach (string f in Directory.GetFiles(p.ModsFolder, "*.dll")) yield return f;
@@ -863,6 +932,21 @@ namespace Ignition
         public static List<string> Hold(Package p)
         {
             var held = new List<string>();
+            if (ManagedClient.Owns(p))
+            {
+                ManagedModTransaction.JournalLocked(p, () =>
+                {
+                    foreach (string file in Files(p).Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (!File.Exists(file)) continue;
+                        ManagedModTransaction.Before(file);
+                        if (ManagedOverlay.BaseOriginal(ManagedClient.Profile, p.Root, file, out string original)) File.Copy(original, file, true);
+                        else File.Delete(file);
+                        held.Add(Path.GetFileName(file));
+                    }
+                }, true);
+                return held;
+            }
             foreach (string f in Files(p).ToList())
             {
                 if (!f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || !File.Exists(f) || File.Exists(f + Ext)) continue;
@@ -875,6 +959,13 @@ namespace Ignition
         /// <summary>Gives everything held back its name again (a newer copy put in meanwhile wins).</summary>
         public static int Release(Package p)
         {
+            if (ManagedClient.Owns(p))
+            {
+                using (ManagedClient.Session(p.Root))
+                using (ManagedOverlay.Lock(p.Root))
+                    if (!ManagedClient.Running()) ManagedModTransaction.RecoverLocked(p);
+                return 0;
+            }
             int n = 0;
             foreach (string dir in new[] { p.ModBin, p.IsDarner ? p.ModsFolder : null })
             {

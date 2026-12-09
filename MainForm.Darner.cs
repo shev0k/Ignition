@@ -29,6 +29,19 @@ namespace Ignition
 
         void AddLayerSection(Action<Control> add)
         {
+            if (ManagedClient.Owns(pkg))
+            {
+                add(SectionLabel(L.T("MERGED CLIENT")));
+                add(Note(ManagedClient.Profile));
+                var startup = Pill(L.T("STARTUP OPTIONS"));
+                startup.Click += (s, e) => OpenManagedAction("--ignition-startup");
+                add(startup);
+                var independent = Pill(L.T("INDEPENDENT CLIENTS"));
+                independent.Click += (s, e) => OpenIndependent();
+                add(independent);
+                add(Note(L.T("Manage other larp builds and Darner in a separate Ignition profile.")));
+                return;
+            }
             chosenLayer = pkg.Layer;
             customChosen = chosenLayer != "darner" && CustomLarpInstalled;
             add(SectionLabel(L.T("TRANSLATION LAYER")));

@@ -22,14 +22,20 @@ namespace Ignition
         static string Proxy(Package p) => Path.Combine(p.ModBin, "xinput1_4.dll");
         static string ProxyOff(Package p) => Proxy(p) + ".off";
 
-        public static bool Installed(Package p) => File.Exists(Path.Combine(p.ModBin, "vise_core.dll")) && (File.Exists(Proxy(p)) || File.Exists(ProxyOff(p)) || File.Exists(Proxy(p) + ModsHold.Ext));
-        public static bool Enabled(Package p) => File.Exists(Proxy(p)) && File.Exists(Path.Combine(p.ModBin, "vise_core.dll"));
+        internal static string Folder(Package p) => ManagedClient.Owns(p) ? Path.Combine(p.ModBin, "vise") : p.ModBin;
+        internal static string MissingComponent(Package p) => new[] { "vise_core.dll", @"plugins\vise-menu.asi", @"plugins\vise-luau.asi", @"plugins\vise-vfs.asi" }
+            .FirstOrDefault(name => !File.Exists(Path.Combine(Folder(p), name)));
+        public static bool Installed(Package p) => ManagedClient.Owns(p)
+            ? MissingComponent(p) == null
+            : File.Exists(Path.Combine(p.ModBin, "vise_core.dll")) && (File.Exists(Proxy(p)) || File.Exists(ProxyOff(p)) || File.Exists(Proxy(p) + ModsHold.Ext));
+        public static bool Enabled(Package p) => ManagedClient.Owns(p) ? Installed(p) :
+            File.Exists(Proxy(p)) && File.Exists(Path.Combine(p.ModBin, "vise_core.dll"));
 
         public static string InstalledVersion(Package p) =>
             Package.ReadIni(p.LauncherIni).TryGetValue(p.ModKey("vise_version"), out string v) && v.Length > 0 ? v : null;
 
         /// <summary>vise-mnk.ini, the settings of VISE's own mouse-and-keyboard plugin (vise-mnk.asi).</summary>
-        static string MnkIni(Package p) => Path.Combine(p.ModBin, "plugins", "vise-mnk.ini");
+        static string MnkIni(Package p) => Path.Combine(Folder(p), "plugins", "vise-mnk.ini");
 
         /// <summary>Turns VISE's own mouse and keyboard (vise-mnk.asi) on or off. It feeds a virtual Xbox pad from the mouse
         /// and keys; larp has mouse and keyboard of its own and takes that pad for a real one, so with both the camera
@@ -37,7 +43,7 @@ namespace Ignition
         /// the player turns it on (Controls). Nothing is written when VISE or the plugin isn't there.</summary>
         public static void SetMnk(Package p, bool on)
         {
-            if (!Installed(p) || !File.Exists(Path.Combine(p.ModBin, "plugins", "vise-mnk.asi"))) return;
+            if (ManagedClient.Owns(p) || !Installed(p) || !File.Exists(Path.Combine(p.ModBin, "plugins", "vise-mnk.asi"))) return;
             string ini = MnkIni(p), want = on ? "1" : "0";
             if (File.Exists(ini) && Package.ReadIni(ini).TryGetValue("enabled", out string now)
                 && (now.Trim() == want || (on && now.Trim().ToLowerInvariant() is string t && (t == "true" || t == "yes" || t == "on")))) return;
@@ -47,8 +53,11 @@ namespace Ignition
         /// <summary>Turns VISE, and so every mod it loads, on or off.</summary>
         public static void SetEnabled(Package p, bool on)
         {
+            if (ManagedClient.Owns(p)) throw new InvalidOperationException("Use VI-Clients startup settings to change managed VISE.");
             string from = on ? ProxyOff(p) : Proxy(p), to = on ? Proxy(p) : ProxyOff(p);
             if (!File.Exists(from)) return;
+            if (File.Exists(to) && ManagedClient.Owns(p)) throw new IOException("A file already occupies the destination. Preserve or move it first: " + to);
+            ManagedModTransaction.Before(from); ManagedModTransaction.Before(to);
             if (File.Exists(to)) File.Delete(to);
             File.Move(from, to);
         }
@@ -98,6 +107,7 @@ namespace Ignition
         /// and VISE stays off when it was off.</summary>
         public static void Install(Package p, Version version, GitHub.Asset asset, Action<double> progress, CancellationToken cancel)
         {
+            if (ManagedClient.Owns(p)) throw new InvalidOperationException("Use VI-Clients updates to repair or update the packaged VISE runtime.");
             string file = GitHub.Download(asset, progress, cancel);
             bool wasOff = File.Exists(ProxyOff(p)) && !File.Exists(Proxy(p));
             using (var zip = ZipFile.OpenRead(file))
@@ -116,6 +126,7 @@ namespace Ignition
                     if (!target.StartsWith(bin, StringComparison.OrdinalIgnoreCase)) continue;
                     if (rel.Equals("vise.ini", StringComparison.OrdinalIgnoreCase) && File.Exists(target)) continue; // the player's own settings
                     if (rel.Equals("xinput1_4.dll", StringComparison.OrdinalIgnoreCase) && wasOff) target = ProxyOff(p);
+                    ManagedModTransaction.Before(target);
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     e.ExtractToFile(target, true);
                 }

@@ -221,6 +221,7 @@ namespace Ignition
         /// is the zip or larp's folder to install, which the new start installs; <paramref name="arg"/> is passed on to it.</summary>
         bool? Place(string source, string arg)
         {
+            if (ManagedClient.Standalone) return true;
             string self = Path.GetFileName(Application.ExecutablePath);
             int r = Dialog.Show(Opacity > 0 ? this : null, L.T("Install here?"),
                 L.T("larp's files (bin\\, scripts\\, assets\\, data\\ and more) will go into this folder, which already has other things in it:")

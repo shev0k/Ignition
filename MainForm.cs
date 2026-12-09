@@ -75,6 +75,7 @@ namespace Ignition
             PreloadBackground();
             BuildUi();
             LoadSettings();
+            if (ManagedClient.Owns(pkg)) SetRunning(false);
             LoadBackground();
             ShowPage(tabPlay);
             flushTimer.Tick += (s, e) => FlushLog();
@@ -1097,7 +1098,7 @@ namespace Ignition
         Panel BuildModsCard()
         {
             var card = DarkCard(L.T("Mods"), out var body, scroll: false);
-            modsPage = new ModsPage(pkg, () => Package.IsGameDir(gameDirBox.Text.Trim()) ? gameDirBox.Text.Trim() : null, () => game != null, Log) { Dock = DockStyle.Fill };
+            modsPage = new ModsPage(pkg, () => Package.IsGameDir(gameDirBox.Text.Trim()) ? gameDirBox.Text.Trim() : null, IsProfileRunning, Log) { Dock = DockStyle.Fill };
             modsPage.Changed += (s, e) => FillModList();
             modsPage.UpdatesFound += n =>
             {
@@ -1172,7 +1173,7 @@ namespace Ignition
         Panel BuildSavesCard()
         {
             var card = DarkCard(L.T("Saves"), out var body, scroll: false);
-            savesPage = new SavesPage(pkg, Log, () => game != null, () =>
+            savesPage = new SavesPage(pkg, Log, IsProfileRunning, () =>
             {
                 if (game != null || playButton.NeedsFolder) return;
                 ShowPage(tabPlay);
@@ -1206,6 +1207,7 @@ namespace Ignition
             gameDirBox.Leave += (s, e) => CommitGameDir(gameDirBox.Text, quiet: true);
             gameDirBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; CommitGameDir(gameDirBox.Text, quiet: false); } };
             var browse = Pill(L.T("BROWSE…"));
+            if (ManagedClient.Owns(pkg)) { gameDirBox.ReadOnly = true; browse.Enabled = false; }
             browse.Click += (s, e) => BrowseGameDir();
             dirRow.Controls.Add(Field(gameDirBox, browse.Height), 0, 0);
             dirRow.Controls.Add(browse, 1, 0);
@@ -1222,9 +1224,17 @@ namespace Ignition
             {
                 Add(SectionLabel(L.T("CONTROLS")));
                 var editControls = Pill(L.T("EDIT CONTROLS"));
+                if (ManagedClient.Owns(pkg)) editControls.Text = L.T("CONTROLLER AND INPUT OPTIONS");
                 editControls.Click += (s, e) => OpenControlsWindow();
                 Add(editControls);
-                Add(Note(L.T("Keyboard and mouse keys, mouse sensitivity and controller options (input mode, button prompts, DualSense). The game reads them when it starts.")));
+                if (ManagedClient.Owns(pkg))
+                {
+                    var bindings = Pill(L.T("EDIT KEYBOARD BINDINGS"));
+                    bindings.Click += (s, e) => OpenPath(Path.Combine(pkg.Bin, "bindings.ini"));
+                    Add(bindings);
+                    Add(Note(L.T("Startup options control input and button prompts. Keyboard mode reads bindings.ini from the private runtime.")));
+                }
+                else Add(Note(L.T("Keyboard and mouse keys, mouse sensitivity and controller options (input mode, button prompts, DualSense). The game reads them when it starts.")));
             }
             AddQuitHotkeySection(Add);
             AddTitleStatsSection(Add);
@@ -1350,8 +1360,9 @@ namespace Ignition
             Add(versionBox);
 
             Add(SectionLabel(L.T("UPDATES")));
-            githubBox = new BoxCheck(darner ? L.T("Check GitHub for new versions of Darner and Ignition at start") : L.T("Check GitHub for new versions of larp and Ignition at start")) { Margin = new Padding(0, S(6), 0, S(4)) };
+            githubBox = new BoxCheck(darner ? L.T("Check GitHub for new versions of Darner at start") : L.T("Check GitHub for new versions of larp at start")) { Margin = new Padding(0, S(6), 0, S(4)) };
             githubBox.Checked = GitHubChecksOn;
+            if (ManagedClient.Owns(pkg)) githubBox.Text = L.T("Check for mod catalog updates at start");
             githubBox.CheckedChanged += (s, e) =>
             {
                 try { Package.WriteIni(pkg.LauncherIni, new Dictionary<string, string> { ["github_updates"] = githubBox.Checked ? "1" : "0" }); }
@@ -1360,12 +1371,14 @@ namespace Ignition
             Add(githubBox);
             var checkNow = Pill(L.T("CHECK NOW"));
             checkNow.Click += (s, e) => StartGitHubCheck(manual: true);
+            if (ManagedClient.Owns(pkg)) checkNow.Text = L.T("MANAGE STAGED CLIENT UPDATES");
             Add(checkNow);
             githubNote = Note(darner ? L.T("Ignition checks the release pages of Darner and Ignition on GitHub. It asks you before it installs anything.")
                                      : L.T("Ignition checks the release pages of larp and Ignition on GitHub. It asks you before it installs anything."));
+            if (ManagedClient.Owns(pkg)) githubNote.Text = L.T("The VI-Clients tool installs reviewed passes. Mod catalog and loader updates are managed from Mods.");
             Add(githubNote);
 
-            if (!darner) AddLarpBuildSection(Add);
+            if (!darner && !ManagedClient.Owns(pkg)) AddLarpBuildSection(Add);
 
 
             // ---- About
@@ -1373,7 +1386,8 @@ namespace Ignition
             Add(SectionLabel(L.T("BUILD")));
             buildNote = Note(darner ? Darner.Describe(pkg) : BuildText(pkg.BuildInfo()));
             Add(buildNote);
-            Add(Note(darner ? L.F("Ignition {0}. Ignition finds new versions of Darner and Ignition on GitHub (see Updates above).", GitHub.IgnitionVersionText)
+            Add(Note(ManagedClient.Owns(pkg) ? L.F("VI-Clients fork of Ignition {0}. Launcher updates use reviewed upstream source merges.", GitHub.IgnitionVersionText)
+                            : darner ? L.F("Ignition {0}. Ignition finds new versions of Darner and Ignition on GitHub (see Updates above).", GitHub.IgnitionVersionText)
                             : L.F("Ignition {0}. Ignition finds new versions of larp and Ignition on GitHub (see Updates above). It also finds a larp zip you put next to Ignition.exe, and asks before installing it.", GitHub.IgnitionVersionText)));
             Add(SectionLabel(L.T("FONT")));
             Add(Note(Theme.FontSource + ". Put .ttf files in assets\\fonts to change it."));
@@ -1565,7 +1579,7 @@ namespace Ignition
             footer.Controls.Add(Link(L.T("Open play.log"), () => OpenPath(pkg.LogFile)));
             footer.Controls.Add(Link(L.T("Saves (data)"), () => OpenFolder(pkg.DataDir)));
             footer.Controls.Add(Link(L.T("Package folder"), () => OpenFolder(pkg.Root)));
-            footer.Controls.Add(Link(L.T("options.ini"), () => OpenPath(pkg.OptionsIni)));
+            footer.Controls.Add(Link(L.T("options.ini"), () => { if (ManagedClient.Owns(pkg)) OpenManagedAction("--ignition-startup"); else OpenPath(pkg.OptionsIni); }));
             footer.Controls.Add(Link(L.T("README"), () => OpenPath(pkg.ReadmeFile)));
             body.Controls.Add(logBox);
             body.Controls.Add(footer);
@@ -1840,7 +1854,7 @@ namespace Ignition
 
         void SaveSettings()
         {
-            Package.WriteIni(pkg.OptionsIni, new Dictionary<string, string>
+            if (!ManagedClient.Owns(pkg)) Package.WriteIni(pkg.OptionsIni, new Dictionary<string, string>
             {
                 ["frame_rate"] = FrameRate,
                 ["stream_budget"] = StreamBudget,
@@ -1860,7 +1874,7 @@ namespace Ignition
 
         void UpdateBudgetEnabled()
         {
-            budgetMb.Enabled = !budgetDefault.Checked && game == null;
+            budgetMb.Enabled = !budgetDefault.Checked && game == null && !ManagedClient.Owns(pkg);
             mbLabel.ForeColor = budgetDefault.Checked ? Theme.Muted : Theme.Text;
         }
 
@@ -1893,6 +1907,7 @@ namespace Ignition
 
         void BrowseGameDir()
         {
+            if (ManagedClient.Owns(pkg)) { Dialog.Show(this, "VI-Clients", "Set the installed game's folder in the VI-Clients profile configuration."); return; }
             using (var dlg = new FolderBrowserDialog
             {
                 Description = L.F("The game's folder: the one with {0}", Package.GameExeName),
@@ -2028,6 +2043,7 @@ namespace Ignition
 
         void Launch(bool preload = false)
         {
+            if (ManagedClient.Owns(pkg)) { LaunchManaged(preload); return; }
             if (!CommitGameDir(gameDirBox.Text, quiet: false))
             {
                 ShowPage(tabSettings);
@@ -2298,6 +2314,12 @@ namespace Ignition
         void CloseGameGently()
         {
             if (game == null || restartWait != null) return;
+            if (managedHost != null && game == managedHost)
+            {
+                SetStatus(L.T("The launcher is preparing the game. Stop is available when the game process appears."), Theme.PictureWarn);
+                closeWhenGameEnds = false;
+                return;
+            }
             IntPtr window = IntPtr.Zero;
             try { game.Refresh(); window = game.MainWindowHandle; } catch { }
             if (window == IntPtr.Zero || !PostMessage(window, WM_SYSCOMMAND, (IntPtr)SC_CLOSE, IntPtr.Zero)) { KillGame(); return; }
@@ -2328,7 +2350,7 @@ namespace Ignition
             MouseLock.Stop();
             // F1's SAVE AND RESTART: that darner.exe ended (with 0) after starting the next one through PowerShell
             if (darner && code == 0 && !stoppedByUser && game != null && FollowDarnerRestart(game)) return;
-            if (!darner && !stoppedByUser && !preloading && ForkLaunch.Restarts(pkg, code))
+            if (!darner && !ManagedClient.Owns(pkg) && !stoppedByUser && !preloading && ForkLaunch.Restarts(pkg, code))
             {
                 // a fork's F10 > Restart now ends larp with 199: its script starts the game again, and so does Ignition
                 // (no crash page, and the launcher doesn't close for it)
@@ -2483,6 +2505,12 @@ namespace Ignition
                 if (c != null) c.Enabled = !running;
             if (modList != null) foreach (Control c in modList.Controls) c.Enabled = !running;
             gameGraphicsRunning?.Invoke(running);
+            if (ManagedClient.Owns(pkg))
+            {
+                consoleBox.Enabled = fpsSlider.Enabled = budgetDefault.Enabled = introBox.Enabled = false;
+                if (consoleSwitch != null) consoleSwitch.Enabled = false;
+                if (smoothBox != null) smoothBox.Enabled = false;
+            }
             UpdateBudgetEnabled();
             UpdateShellState();
             if (running) SetStatus(darner ? L.T("Running. The first start of each Darner version prepares every shader in a separate window before the game opens. That takes a while.")
@@ -2571,6 +2599,7 @@ namespace Ignition
 
         void StartUpdateWatch()
         {
+            if (ManagedClient.Owns(pkg)) return;
             PackageUpdate.Cleanup(pkg.Root); // what an earlier update left (the old Ignition.exe, once it has quit)
             zipDelay = new Timer { Interval = 1500 };
             zipDelay.Tick += (s, e) => { zipDelay.Stop(); CheckForUpdate(); };
@@ -2590,6 +2619,7 @@ namespace Ignition
 
         void CheckForUpdate()
         {
+            if (ManagedClient.Owns(pkg)) return;
             if (updating || IsDisposed || darner) return; // a larp zip is for larp: with Darner, Settings switches back first
             if (intro != null) { zipDelay.Start(); return; } // after the opening
             if (game != null && !game.HasExited) return; // asked again when the game ends
@@ -2666,6 +2696,7 @@ namespace Ignition
 
         void ApplyUpdate(PackageUpdate u, Action done = null)
         {
+            if (ManagedClient.Owns(pkg)) { OpenManagedAction("--ignition-updates"); return; }
             // a full update replaces bin\, where VISE, the mods' files and ReShade are: asked whether they come along
             bool dropMods = false;
             if (!u.IsPatch && ModsInBin() is string what)
@@ -2785,10 +2816,17 @@ namespace Ignition
 
         void StartHeadless()
         {
+            if (ExpectedAccount != null)
+            {
+                LaunchManaged(PrecompileShortcut);
+                if (game == null) { Environment.ExitCode = 1; BeginInvoke((Action)Close); }
+                else ShowTray();
+                return;
+            }
             // what Launch would ask about on screen: show the window for it instead
             if (!Package.IsGameDir(gameDirBox.Text.Trim()) || !File.Exists(pkg.LayerExe)) { Reveal(); Launch(); return; }
             UpdatePresence(); // connect to Discord first, as an ordinary start does while its window opens
-            Launch();
+            Launch(PrecompileShortcut);
             if (game == null) { Reveal(); return; }
             ShowTray();
             // Discord may not have taken the first activity of a process it has only just met: say it again
@@ -2884,7 +2922,7 @@ namespace Ignition
         void BackupSavesNow()
         {
             SetStatus(L.T("Backing up your saves…"), Color.FromArgb(220, 220, 220));
-            System.Threading.Tasks.Task.Run(() => Tools.BackupSaves(pkg)).ContinueWith(t =>
+            System.Threading.Tasks.Task.Run(() => { using var lease = ManagedSaveBackup.Lock(pkg); return Tools.BackupSaves(pkg); }).ContinueWith(t =>
             {
                 try
                 {
@@ -2933,6 +2971,7 @@ namespace Ignition
         void ClearShaderCache()
         {
             if (game != null) return;
+            if (ManagedClient.Owns(pkg)) { OpenManagedAction("--ignition-cache"); return; }
             if (darner)
             {
                 // Darner's own command: it knows which of its cache's folders are shaders
@@ -3042,7 +3081,6 @@ namespace Ignition
         Timer githubRetry;
         GitHub.LarpOffer larpOffer;
         GitHub.Release ignitionOffer;
-        GitHub.Asset ignitionAsset;
         Version ignitionVersion;
 
         bool GitHubChecksOn => !(Package.ReadIni(pkg.LauncherIni).TryGetValue("github_updates", out string v) && v == "0");
@@ -3051,6 +3089,11 @@ namespace Ignition
         /// it stays quiet about errors and versions you skipped; <paramref name="manual"/> (Check now) reports both.</summary>
         void StartGitHubCheck(bool manual)
         {
+            if (ManagedClient.Owns(pkg))
+            {
+                if (manual) OpenManagedAction("--ignition-updates");
+                return;
+            }
             if (githubChecking) return;
             githubChecking = true;
             if (manual && githubNote != null) { githubNote.Text = L.T("Checking GitHub…"); githubNote.ForeColor = Theme.DialogText; }
@@ -3066,7 +3109,7 @@ namespace Ignition
                 string error = null;
                 GitHub.LarpOffer larp = null;
                 GitHub.Release ign = null; GitHub.Asset ignAsset = null; Version ignV = null;
-                try { ign = GitHub.FindIgnition(GitHub.Releases(GitHub.IgnitionRepo, manual), GitHub.IgnitionVersion, out ignV, out ignAsset); }
+                try { if (manual) ign = GitHub.FindIgnition(GitHub.Releases(GitHub.IgnitionRepo, true), GitHub.IgnitionVersion, out ignV, out ignAsset); }
                 catch (Exception ex) { error = "Ignition: " + ex.Message; }
                 if (withDarner)
                 {
@@ -3133,7 +3176,7 @@ namespace Ignition
                     BeginInvoke((Action)(() =>
                     {
                         githubChecking = false;
-                        var (larp, ign, ignAsset, ignV, error) = t.Result;
+                        var (larp, ign, _, ignV, error) = t.Result;
                         if (error != null) Log("GitHub update check: " + error.Replace("\n", "; "));
                         var ini = Package.ReadIni(pkg.LauncherIni);
                         bool skipped(string key, Version v) => !manual && ini.TryGetValue(key, out string s) && s == v.ToString();
@@ -3144,7 +3187,7 @@ namespace Ignition
                         bool layerNew = withDarner ? darnerOffer != null : larpOffer != null;
                         lastCheckOk = error == null || error.StartsWith("Ignition:") && (withDarner ? darnerFound != null : larp != null);
                         UpdateShellState();
-                        if (ign != null && !skipped("skip_ignition", ignV)) { ignitionOffer = ign; ignitionAsset = ignAsset; ignitionVersion = ignV; }
+                        if (ign != null && !skipped("skip_ignition", ignV)) { ignitionOffer = ign; ignitionVersion = ignV; }
                         else ignitionOffer = null;
                         if (manual && githubNote != null)
                         {
@@ -3185,16 +3228,15 @@ namespace Ignition
 
             if (ignitionOffer != null)
             {
-                var rel = ignitionOffer; var asset = ignitionAsset; var v = ignitionVersion;
+                var rel = ignitionOffer; var v = ignitionVersion;
                 ignitionOffer = null;
                 string notes = Tools.PlainNotes(rel.Body);
                 int a = Dialog.Show(this, L.F("Ignition {0} is out", GitHub.VersionText(v)),
-                    L.F("You have {0}. Ignition downloads the new launcher from GitHub{1}, replaces this one with it and starts it. Your settings stay as they are.",
-                        GitHub.IgnitionVersionText, mb(asset.Size))
+                    L.F("This VI-Clients fork runs Ignition {0}. Review the upstream changes and merge them into the fork when you choose to update.", GitHub.IgnitionVersionText)
                     + (notes != null ? "\n\n" + L.T("What's new:") + "\n" + notes : ""),
-                    new[] { L.T("Skip this version"), L.T("Not now"), L.T("Update and restart") }, primary: 2, cancel: 1);
+                    new[] { L.T("Skip this version"), L.T("Not now"), L.T("View release") }, primary: 2, cancel: 1);
                 if (a == 0) RememberSkip("skip_ignition", v);
-                if (a == 2) { UpdateIgnition(v, asset); return; }
+                if (a == 2) OpenUrl("https://github.com/" + GitHub.IgnitionRepo + "/releases/tag/" + Uri.EscapeDataString(rel.Tag));
             }
             if (larpOffer != null)
             {

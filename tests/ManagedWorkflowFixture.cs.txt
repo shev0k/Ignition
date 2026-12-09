@@ -1,0 +1,110 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
+
+namespace Ignition
+{
+    static class ManagedWorkflowFixture
+    {
+        internal static void Run()
+        {
+            string scratch = Path.Combine(Path.GetTempPath(), "ignition-workflow-" + Guid.NewGuid().ToString("N"));
+            string root = Path.Combine(scratch, "private"), data = Path.Combine(scratch, "data");
+            Directory.CreateDirectory(root);
+            try
+            {
+                var pkg = new Package(root);
+                string journal = Path.Combine(root, ".ignition-mod-journal");
+                Directory.CreateDirectory(journal);
+                ManagedModTransaction.RecoverLocked(pkg);
+                Assert(!Directory.Exists(journal), "empty interrupted journal is recoverable");
+                Directory.CreateDirectory(journal + ".new");
+                File.WriteAllText(Path.Combine(journal + ".new", "owner"), "partial");
+                ManagedModTransaction.RecoverLocked(pkg);
+                Assert(!Directory.Exists(journal + ".new"), "interrupted owner publication is recoverable");
+                string a = Path.Combine(root, "first.txt"), b = Path.Combine(root, "second.txt");
+                File.WriteAllText(a, "old");
+                try
+                {
+                    ManagedModTransaction.RunManaged(pkg, () =>
+                    {
+                        ManagedModTransaction.Before(a); File.WriteAllText(a, "replacement");
+                        ManagedModTransaction.Before(b); File.WriteAllText(b, "partial");
+                        throw new InvalidDataException("Fixture cancellation");
+                    });
+                    throw new Exception("Transaction should have failed");
+                }
+                catch (InvalidDataException) { }
+                Assert(File.ReadAllText(a) == "old" && !File.Exists(b), "rollback restores the old file and removes partial additions");
+                ManagedModTransaction.RunManaged(pkg, () => { ManagedModTransaction.Before(a); File.WriteAllText(a, "finished"); });
+                Assert(File.ReadAllText(a) == "finished", "committed operation");
+                using (ManagedClient.Session(root))
+                using (ManagedOverlay.Lock(root))
+                {
+                    try { using (ManagedClient.Session(root)) { } throw new Exception("A second frontend lease should fail"); }
+                    catch (IOException) { }
+                    ManagedModTransaction.JournalLocked(pkg, () => { ManagedModTransaction.Before(a); File.WriteAllText(a, "base file for one run"); }, true);
+                }
+                Assert(File.ReadAllText(a) == "base file for one run", "one-shot hold stays active through launch");
+                using (ManagedOverlay.Lock(root)) ManagedModTransaction.RecoverLocked(pkg);
+                Assert(File.ReadAllText(a) == "finished", "next startup restores the held file");
+                ModInstaller.CheckRestored(a, a);
+                File.WriteAllText(b, "edited while off");
+                Reject(() => ModInstaller.CheckRestored(b, a), "changed disabled replacement");
+                Assert(File.ReadAllText(b) == "edited while off", "conflict preserves user edits");
+                ManagedModTransaction.RunManaged(pkg, () => ModInstaller.ReorderManagedFiles(new List<(string, string, bool)> { (a, b, true), (b, a, true) }));
+                Assert(File.ReadAllText(a) == "edited while off" && File.ReadAllText(b) == "finished", "occupied plugin names can exchange order");
+                Reject(() => ManagedModTransaction.RunManaged(pkg, () => ModInstaller.ReorderManagedFiles(new List<(string, string, bool)> { (a, b, true) })), "unowned plugin slot");
+                string destination = Path.Combine(root, @"accounts\second\data"), saveParent = Path.Combine(destination, @"7952987A\saves");
+                Directory.CreateDirectory(saveParent);
+                File.WriteAllText(Path.Combine(saveParent, "original"), "destination's previous save");
+                var account = ManagedSaveBackup.DestinationAccount(root, data, saveParent);
+                Assert(account.Id == "second" && account.Data == destination, "transfer resolves the target account independently");
+                using (ManagedSaveBackup.LockRoot(root))
+                {
+                    Reject(() => { using (ManagedOverlay.Lock(root)) { } }, "trusted launch during a save change");
+                    Reject(() => { using (ManagedClient.Session(root)) { } }, "second frontend during a save change");
+                    string checkpoint = Path.Combine(scratch, "destination-checkpoint.zip");
+                    ManagedSaveBackup.Create(account.Data, checkpoint);
+                    File.WriteAllText(Path.Combine(saveParent, "original"), "replacement");
+                    using (var z = ZipFile.OpenRead(checkpoint))
+                    {
+                        var entry = z.GetEntry("7952987A/saves/original");
+                        Assert(entry != null, "managed backup uses portable member names");
+                        using (var reader = new StreamReader(entry.Open()))
+                            Assert(reader.ReadToEnd() == "destination's previous save", "transfer backs up the overwritten account's bytes");
+                    }
+                }
+                Reject(() => ManagedSaveBackup.DestinationAccount(root, data, Path.Combine(root, @"accounts\second\other")), "foreign account target");
+                Directory.CreateDirectory(Path.Combine(data, "saves"));
+                File.WriteAllText(Path.Combine(data, "saves", "slot"), "original save payload");
+                string zip = Path.Combine(scratch, "checkpoint.zip");
+                ManagedSaveBackup.Create(data, zip);
+                using (var z = ZipFile.OpenRead(zip))
+                using (var r = new StreamReader(z.GetEntry("saves/slot").Open()))
+                    Assert(r.ReadToEnd() == "original save payload", "verified backup preserves save bytes");
+                var before = File.ReadAllText(a);
+                try
+                {
+                    ManagedModTransaction.RunManaged(pkg, () => ManagedModTransaction.Before(Path.Combine(scratch, "other.txt")));
+                    throw new Exception("External file should be refused");
+                }
+                catch (IOException) { }
+                Assert(File.ReadAllText(a) == before, "invalid target does not change installed files");
+            }
+            finally { Directory.Delete(scratch, true); }
+        }
+
+        static void Assert(bool passed, string claim)
+        {
+            if (!passed) throw new Exception("Managed workflow fixture failed: " + claim);
+        }
+
+        static void Reject(Action action, string claim)
+        {
+            try { action(); } catch (IOException) { return; }
+            throw new Exception("Managed workflow accepted " + claim);
+        }
+    }
+}

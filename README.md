@@ -10,9 +10,19 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-555555)](LICENSE)
 [![Unofficial](https://img.shields.io/badge/status-unofficial%20fan%20project-555555)](#disclaimer)
 
-**[Download the latest release][releases]**
+**[Original Ignition releases][releases]**
 
 </div>
+
+## VI-Clients fork
+
+The packaged VISE runtime loads additional ASI plugins from the private bin's `vise\plugins`, Luau scripts from `vise\scripts` and file overrides from `vise\mods`. The catalog tracks mod files, their original bytes and install order. ReShade effects also have file hashes, so removing an effect preserves edited and shared files. The trusted startup editor controls the trainer menu. Turning the menu off keeps other mods available. **Start without mods** restores held files after each run.
+
+The packaged managed entry is `C:\GTA 6\Merged\HDR-Ultrawide\Ignition\Ignition.exe` (or `Ignition.exe --merged`). Play, precompile, F10 settings, startup settings, shader-cache cleanup and staged client updates delegate to the launcher under `C:\GTA 6\Merged\HDR-Ultrawide`. The default account uses the existing data and shared saves. Ignition preferences, artwork, accounts, mod receipts and the private runtime live under `C:\GTA 6\Merged\Ignition\profiles\merged`. Editing the shared saves creates a verified backup.
+
+The **Independent clients** button opens the original setup and layer choices in `profiles\independent`. The managed client and independent clients have separate install roots. The fork starts from upstream commit `0c871ad25890bbf25d6318a9c82d09116beeac71` (1.11.2). Merge from the `upstream` Git remote only when the owner requests it. The launcher offers upstream release notes on manual checks. Client ZIPs keep the installed fork executable.
+
+Custom behavior lives primarily in `Managed*.cs`, with small integration points in upstream pages. Keep the upstream remote separate from the owner's `origin`; do not force, reset or automatically merge it. On an explicit update request, fetch upstream, review its delta against this pin, merge in a separate branch, resolve the integration points, and rerun the offline build and managed file fixtures before packaging. The isolation reduces conflicts; changes to upstream launch/mod/save flows still need review.
 
 ![Ignition's Play page](docs/play.png)
 

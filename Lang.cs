@@ -43,12 +43,10 @@ namespace Ignition
             if (code == "en") return;
             try
             {
-                // gzipped by the build (Launcher.csproj says why)
-                using (var s = typeof(L).Assembly.GetManifestResourceStream("lang/" + code + ".txt.gz"))
+                using (var s = typeof(L).Assembly.GetManifestResourceStream("lang/" + code + ".txt"))
                 {
                     if (s == null) return;
-                    using (var z = new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionMode.Decompress))
-                    using (var r = new StreamReader(z, Encoding.UTF8))
+                    using (var r = new StreamReader(s, Encoding.UTF8))
                     {
                         var pair = new List<string>();
                         string line;
