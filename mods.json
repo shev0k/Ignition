@@ -109,7 +109,7 @@
       "category": "Gameplay",
       "summary": "The GPS takes a sensible way to your waypoint, and you can set the minimap's zoom.",
       "description": "The game's GPS plans only legal routes and aims at the road lane nearest your pin, so a pin a few metres to the wrong side of a street can send you round the block. x3GPS can let routes go against one-way streets, aim at the side of the pin with the much shorter route, and plan by distance instead of time. It also sets the minimap's zoom, one for on foot and one for driving, from 30% to 300% of the game's own.\n\nPress Home in the game to open its menu. Up and Down move between rows, Left, Right and Enter change a row, and Backspace or Escape close it. The first row picks a preset: Default (the game's own routing), Smart, Shortest or Legal. A fresh install starts on Smart. Changing a setting plans the route to your pin again at once.\n\nThe game plans no route on foot, so x3GPS changes routes once you're in a vehicle. x3GPS is for game build 1.0.2.1 and does nothing on other builds. It's a plain DLL, so Ignition gives it a small bridge and VISE loads it like its other mods. Its settings stay in x3gps.ini when you update it. Made by Alexr03.",
-      "picture": "https://raw.githubusercontent.com/Alexr03/x3GPS/main/docs/x3gps-title.png",
+      "picture": "https://raw.githubusercontent.com/Alexr03/x3GPS/main/docs/x3gps-cover.png",
       "page": "https://github.com/Alexr03/x3GPS",
       "github": "Alexr03/x3GPS",
       "asset": "^x3GPS-v.*[.]zip$",
@@ -121,6 +121,29 @@
         {
           "bundled": "dll-bridge.asi",
           "to": "plugins"
+        }
+      ],
+      "darner": false
+    },
+    {
+      "id": "x3vice",
+      "name": "x3Vice",
+      "author": "Alexr03",
+      "category": "Trainer",
+      "summary": "A mod menu and trainer with its own look: player, vehicles, weapons, teleports, world, peds, a spooner and camera tools.",
+      "description": "x3Vice is a mod menu and trainer drawn in the game. Its main menu has ten entries, Player, Appearance, Vehicle, Weapons, Teleport, World, Peds & Squad, Spooner, Camera & HUD and System, plus Search, and every option sits on exactly one page, under a plain label like God Mode, Grip or Repair & Wash.\n\nPress Page Down in the game to open it; Page Up switches no-clip. The key can be changed in System > Settings, or as open_key in x3viceStuff\\x3viceConfig.ini. The game still takes your input while the menu is open, unless you turn on Block ALL Game Input While Menu Open there.\n\nx3Vice is for game build 1.0.2.1. It goes into larp's mods folder with its x3viceStuff folder, where larp loads it when the game starts. Your settings and saved data stay in x3viceStuff when you update it. Open source. Made by Alexr03.",
+      "picture": "https://raw.githubusercontent.com/Alexr03/x3Vice/main/docs/x3vice-cover.png",
+      "page": "https://github.com/Alexr03/x3Vice",
+      "github": "Alexr03/x3Vice",
+      "asset": "^x3Vice-v.*[.]zip$",
+      "steps": [
+        {
+          "copy": "x3Vice.dll",
+          "to": "mods"
+        },
+        {
+          "copy": "x3viceStuff/**",
+          "to": "mods/x3viceStuff"
         }
       ],
       "darner": false
