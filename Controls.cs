@@ -1148,6 +1148,11 @@ namespace Ignition
 
         public int HeightFor(float k) => choices.Length * (int)(RowDip * k) + 2 * (int)(5 * k);
 
+        /// <summary>Draws a row's picture (an account's) in the square given, before its text; null for none.</summary>
+        public Action<Graphics, int, Rectangle> Icon { get; set; }
+        /// <summary>The picture's size in 96-dpi pixels, with the space after it.</summary>
+        public const int IconDip = 26, IconGapDip = 10;
+
         /// <summary>The choices in a list dropped down under <paramref name="under"/> (as wide as it), as the dropdowns
         /// show them; <paramref name="picked"/> gets the one picked, or -1 when the list closed without one.</summary>
         public static void ShowUnder(Control under, string[] choices, int chosen, Action<int> picked)
@@ -1204,7 +1209,14 @@ namespace Ignition
                     using (var b = new SolidBrush(Color.FromArgb((int)(255 * v), Theme.FieldHover)))
                         g.FillPath(b, path);
                 var c = i == chosen ? Theme.Heading : Anim.Mix(Theme.Text, Theme.Heading, v);
-                TextRenderer.DrawText(g, choices[i], Font, new Rectangle(textX, r.Y, r.Right - textX, r.Height), c,
+                int x = textX;
+                if (Icon != null)
+                {
+                    int s = (int)(IconDip * k);
+                    Icon(g, i, new Rectangle(x, r.Y + (r.Height - s) / 2, s, s));
+                    x += s + (int)(IconGapDip * k);
+                }
+                TextRenderer.DrawText(g, choices[i], Font, new Rectangle(x, r.Y, r.Right - x, r.Height), c,
                                       TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
                 if (i == chosen)
                 {
@@ -1234,14 +1246,18 @@ namespace Ignition
         public static bool IsOpen => open != null && !open.IsDisposed;
         public static void CloseOpen() { if (IsOpen) open.Close(); }
 
-        public static void Show(Control anchor, string[] choices, int chosen, bool beside, Action<int> picked)
+        /// <summary><paramref name="icon"/> draws a picture before a row's text (ChoiceList.Icon); <paramref name="closed"/>
+        /// runs once the menu has closed, picked or not.</summary>
+        public static void Show(Control anchor, string[] choices, int chosen, bool beside, Action<int> picked,
+                                Action<Graphics, int, Rectangle> icon = null, Action closed = null)
         {
             CloseOpen();
-            open = new HoverMenu(anchor, choices, chosen, beside, picked);
+            open = new HoverMenu(anchor, choices, chosen, beside, picked, icon);
+            if (closed != null) open.FormClosed += (s, e) => closed();
             open.Show(anchor.FindForm());
         }
 
-        HoverMenu(Control anchor, string[] choices, int chosen, bool beside, Action<int> picked)
+        HoverMenu(Control anchor, string[] choices, int chosen, bool beside, Action<int> picked, Action<Graphics, int, Rectangle> icon)
         {
             this.anchor = anchor;
             FormBorderStyle = FormBorderStyle.None;
@@ -1250,12 +1266,20 @@ namespace Ignition
             BackColor = Theme.Field;
             float k = anchor.DeviceDpi / 96f * Theme.Zoom;
             var font = Theme.Z(Theme.Body);
-            var list = new ChoiceList(choices, chosen, (int)(16 * k)) { Font = font, RowDip = 40, Dock = DockStyle.Fill };
-            int w = choices.Max(c => TextRenderer.MeasureText(c, font).Width) + (int)(16 * k) + (int)(44 * k);
+            var list = new ChoiceList(choices, chosen, (int)(16 * k)) { Font = font, RowDip = 40, Dock = DockStyle.Fill, Icon = icon };
+            int w = choices.Max(c => TextRenderer.MeasureText(c, font).Width) + (int)(16 * k) + (int)(44 * k)
+                    + (icon != null ? (int)(ChoiceList.IconDip * k) + (int)(ChoiceList.IconGapDip * k) : 0);
             if (!beside) w = Math.Max(w, anchor.Width);
             var size = new Size(w, list.HeightFor(k));
             var at = anchor.PointToScreen(Point.Empty);
             var where = beside ? new Point(at.X + anchor.Width + (int)(8 * k), at.Y) : new Point(at.X, at.Y + anchor.Height + (int)(6 * k));
+            var form = anchor.FindForm();
+            if (!beside && form != null)
+            {
+                // under an anchor near the window's right edge (the account button): right-aligned with it, inside the window
+                var inside = form.RectangleToScreen(form.ClientRectangle);
+                if (where.X + size.Width > inside.Right) where.X = at.X + anchor.Width - size.Width;
+            }
             var screen = Screen.FromControl(anchor).WorkingArea;
             where.X = Math.Max(screen.Left, Math.Min(where.X, screen.Right - size.Width));
             where.Y = Math.Max(screen.Top, Math.Min(where.Y, screen.Bottom - size.Height));

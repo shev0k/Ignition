@@ -20,6 +20,7 @@ namespace Ignition
         Sidebar sidebar;
         HeroPanel hero;
         TabButton tabPlay, tabMods, tabSaves, tabSettings, tabLog, tabCrash;
+        AccountButton accountButton; // the account in use, at the top right beside the tabs (MainForm.Features.cs)
 
         /// <summary>The game starts with Darner, not larp (Settings > Translation layer; fixed while Ignition runs).</summary>
         bool darner => pkg.IsDarner;
@@ -143,6 +144,10 @@ namespace Ignition
                 };
                 hero.Controls.Add(tab);
             }
+            accountButton = new AccountButton();
+            accountButton.Show(Accounts.Current(pkg));
+            accountButton.Click += (s, e) => ShowAccountMenu();
+            hero.Controls.Add(accountButton);
 
             // Play page
             heroTitle = new OverlayLabel(Theme.Hero, Theme.OnPicture) { Text = LayerName };
@@ -315,7 +320,10 @@ namespace Ignition
                 btnClose.Bounds = new Rectangle(W - bw, 0, bw, bh);
                 btnMax.Bounds = new Rectangle(W - bw * 2, 0, bw, bh);
                 btnMin.Bounds = new Rectangle(W - bw * 3, 0, bw, bh);
-                int x = W - Z(56), tabGap = TabGap(g, x - Z(24), Z(44), Z(12));
+                int ab = Z(36), x = W - Z(56) - ab;
+                accountButton.Bounds = new Rectangle(x, Z(65) - ab / 2, ab, ab);
+                x -= Z(24);
+                int tabGap = TabGap(g, x - Z(24), Z(44), Z(12));
                 foreach (var t in TabOrder.Reverse())
                 {
                     var sz = t.Preferred(g);
@@ -2140,14 +2148,25 @@ namespace Ignition
                 try { var held = ModsHold.Hold(pkg); if (held.Count > 0) Log("without mods: " + string.Join(", ", held) + " held back until the game ends"); }
                 catch (Exception ex) { Log("without mods: " + ex.Message); }
             var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            p.OutputDataReceived += (s, e) => { if (e.Data != null) GameLine(e.Data); };
-            p.ErrorDataReceived += (s, e) => { if (e.Data != null) GameLine(e.Data); };
+            // the end of each output stream; WaitForExit() would wait for them without end when a program the game
+            // started (a mod's helper) still holds them, and Ignition would never see the game end: hidden in the
+            // tray after a start from the shortcut, or "running" with its window open
+            var outEnd = new System.Threading.ManualResetEventSlim();
+            var errEnd = new System.Threading.ManualResetEventSlim();
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) GameLine(e.Data); else outEnd.Set(); };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) GameLine(e.Data); else errEnd.Set(); };
             p.Exited += (s, e) =>
             {
-                p.WaitForExit(); // until both output streams are read to their end
-                int code = p.ExitCode;
+                int code = 0;
+                try
+                {
+                    p.WaitForExit(5000); // returns at once: the process has ended
+                    var t = Stopwatch.StartNew(); outEnd.Wait(3000); errEnd.Wait(Math.Max(0, 3000 - (int)t.ElapsedMilliseconds)); // its last lines, if they come (3 s at most)
+                    code = p.ExitCode;
+                }
+                catch { }
                 lock (logLock) { logWriter?.Dispose(); logWriter = null; }
-                BeginInvoke((Action)(() => OnGameExited(code)));
+                try { BeginInvoke((Action)(() => OnGameExited(code))); } catch { } // the window is gone: nothing to tell
             };
             try
             {
@@ -2208,7 +2227,11 @@ namespace Ignition
 
         /// <summary>The account's name, which the Account Name mod (account-name.asi) gives the game as the gamertag:
         /// the name in the corner beside "ACCOUNT PICKER". Without the mod nothing reads it.</summary>
-        void AccountName(ProcessStartInfo psi) => psi.EnvironmentVariables["IGNITION_ACCOUNT_NAME"] = Accounts.Current(pkg).Name;
+        void AccountName(ProcessStartInfo psi)
+        {
+            psi.EnvironmentVariables["IGNITION_ACCOUNT_NAME"] = Accounts.Current(pkg).Name;
+            psi.EnvironmentVariables["IGNITION_EXE"] = Application.ExecutablePath; // the Window Title mod names the window in the taskbar with it
+        }
 
         ToolStripDropDown playMenu;
         double playMenuClosedAt = -1000;

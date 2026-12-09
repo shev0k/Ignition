@@ -31,29 +31,76 @@ namespace Ignition
             Invalidate();
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnPaint(PaintEventArgs e) => Draw(e.Graphics, new Rectangle(0, 0, Width, Height), picture, name, DeviceDpi);
+
+        /// <summary>A picture in a circle filling <paramref name="r"/>, or the name's first letter on the accent color.</summary>
+        internal static void Draw(Graphics g, Rectangle r, Image picture, string name, int dpi)
         {
-            var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            var circle = new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1);
             using (var path = new GraphicsPath())
             {
-                path.AddEllipse(r);
+                path.AddEllipse(circle);
                 if (picture != null)
                 {
-                    g.SetClip(path);
-                    g.DrawImage(picture, r);
-                    g.ResetClip();
+                    // the picture as the circle's fill: a smooth edge, where a clip would cut it with steps
+                    using (var tb = new TextureBrush(picture, WrapMode.Clamp))
+                    {
+                        tb.TranslateTransform(circle.X, circle.Y);
+                        tb.ScaleTransform(circle.Width / (float)picture.Width, circle.Height / (float)picture.Height);
+                        g.FillPath(tb, path);
+                    }
                     return;
                 }
                 using (var b = new SolidBrush(Theme.Accent)) g.FillPath(b, path);
             }
-            string letter = name.Trim().Length > 0 ? char.ToUpper(name.Trim()[0]).ToString() : "?";
-            using (var f = Theme.Pick("Text Bold", Height * 0.42f * 72f / DeviceDpi))
-                TextRenderer.DrawText(g, letter, f, new Rectangle(0, 0, Width, Height), Theme.OnAccent,
+            string t = (name ?? "").Trim();
+            string letter = t.Length > 0 ? char.ToUpper(t[0]).ToString() : "?";
+            using (var f = Theme.Pick("Text Bold", r.Height * 0.42f * 72f / dpi))
+                TextRenderer.DrawText(g, letter, f, r, Theme.OnAccent,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { picture?.Dispose(); picture = null; }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>The account in use at the top right of the main window, by the tabs: its picture (or first letter) in a
+    /// circle, with a ring in the accent color under the mouse. MainForm opens the account menu on a click.</summary>
+    sealed class AccountButton : OverlayControl
+    {
+        Image picture;
+        string name = "";
+
+        public AccountButton() { Cursor = Cursors.Hand; }
+
+        /// <summary>The account to show (its picture is read here and kept).</summary>
+        public void Show(Accounts.Account a)
+        {
+            picture?.Dispose();
+            picture = Accounts.Picture(a);
+            name = a.Name;
+            AccessibleName = a.Name;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            int ring = Math.Max(2, (int)Math.Round(2 * DeviceDpi / 96f * Theme.Zoom)), inset = ring + Math.Max(1, ring / 2);
+            AccountPicture.Draw(g, Rectangle.Inflate(new Rectangle(0, 0, Width, Height), -inset, -inset), picture, name, DeviceDpi);
+            float h = hoverF.Value;
+            if (h <= 0) return;
+            using (var pen = new Pen(Color.FromArgb((int)(255 * h), Theme.Accent), ring))
+                g.DrawEllipse(pen, ring / 2f, ring / 2f, Width - ring - 1, Height - ring - 1);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
 
         protected override void Dispose(bool disposing)
         {
@@ -68,7 +115,7 @@ namespace Ignition
         static readonly Font Small = Theme.Pick("Text Regular", 9f);
         readonly Package pkg;
         readonly Func<bool> running;
-        readonly Panel list;
+        Panel list; // the rows; Fill builds a new one and swaps it in
         readonly Label error;
         readonly PillButton add, done;
         readonly int listTop;
@@ -79,8 +126,6 @@ namespace Ignition
             this.running = running;
             AddText(L.T("Each account has its own saves and game settings. The game starts with the account you use here."));
             listTop = y;
-            list = new Panel { Location = new Point(left, y), Width = textW, BackColor = Color.Transparent };
-            Controls.Add(list);
             // room for two lines: a translated message can be long
             error = new Label { AutoSize = false, Font = Theme.Z(DialogHeader.BodyFont), ForeColor = Theme.Bad, Size = new Size(textW, S(50)), BackColor = Color.Transparent, UseMnemonic = false };
             Controls.Add(error);
@@ -94,12 +139,15 @@ namespace Ignition
         /// <summary>The rows again, from the accounts as they are now; then the window's size.</summary>
         void Fill()
         {
-            foreach (Control c in list.Controls.Cast<Control>().ToList()) c.Dispose();
+            // the new rows are built hidden and shown at once, then the old ones go: no row draws on its own while
+            // they change (Use, Edit, Delete). Solid, so nothing behind them draws again either.
+            var old = list;
+            list = new Panel { Location = new Point(left, y), Width = textW, BackColor = Theme.Dialog, Visible = false };
             string now = Accounts.CurrentId(pkg);
             int rowH = S(64), top = 0;
             foreach (var a in Accounts.All(pkg))
             {
-                var row = new Panel { Location = new Point(0, top), Size = new Size(textW, rowH), BackColor = Color.Transparent };
+                var row = new Panel { Location = new Point(0, top), Size = new Size(textW, rowH), BackColor = Theme.Dialog };
                 var pic = new AccountPicture { Size = new Size(S(44), S(44)), Location = new Point(0, (rowH - S(44)) / 2) };
                 pic.Set(Accounts.Picture(a), a.Name);
                 row.Controls.Add(pic);
@@ -151,6 +199,9 @@ namespace Ignition
                 top += rowH + S(6);
             }
             list.Height = top;
+            Controls.Add(list);
+            list.Visible = true;
+            old?.Dispose();
             y = list.Bottom + S(8);
             error.Location = new Point(left, y);
             y = error.Bottom;

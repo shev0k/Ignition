@@ -37,7 +37,8 @@ copy of the game.
   launcher. Each save shows its mission, progress and a picture of the mission (by
   [ZeroNuxi](https://github.com/ZeroNuxi)).
 - **Accounts.** Make an account for each player, with a name and a picture. Each account has its own saves
-  and game settings, and the Account Name mod shows its name in the game.
+  and game settings, and the Account Name mod shows its name in the game. Switch accounts with the picture
+  in the top right corner.
 - **Crash help.** Type in the code the game closed with and get what it means and how to fix it.
 - **Your look.** Four designs, seven color sets and nine languages.
 - **Discord status** and your play time.

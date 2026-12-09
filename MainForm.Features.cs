@@ -825,9 +825,39 @@ namespace Ignition
         {
             string before = Accounts.CurrentId(pkg);
             using (var w = new AccountsWindow(pkg, () => game != null)) w.ShowDialog(this);
+            AccountsChanged(before);
+        }
+
+        /// <summary>The account button's menu: the accounts (a click switches to one), then Manage accounts.</summary>
+        void ShowAccountMenu()
+        {
+            if (HoverMenu.IsOpen) { HoverMenu.CloseOpen(); return; }
+            var all = Accounts.All(pkg);
+            string now = Accounts.CurrentId(pkg);
+            var choices = all.Select(a => a.Name).Concat(new[] { L.T("Manage accounts…") }).ToArray();
+            var pictures = all.Select(a => Accounts.Picture(a)).ToArray(); // null: the first letter of the name
+            HoverMenu.Show(accountButton, choices, all.FindIndex(a => a.Id == now), false, i =>
+            {
+                if (i >= all.Count) { OpenAccounts(); return; }
+                if (all[i].Id == now) return;
+                if (game != null) { Dialog.Show(this, L.T("Accounts"), L.T("Stop the game first, then switch accounts.")); return; }
+                try { Accounts.Use(pkg, all[i].Id); }
+                catch (Exception ex) { Log("launcher.ini: " + ex.Message); return; }
+                AccountsChanged(now);
+            },
+            icon: (g, i, r) => { if (i < all.Count) AccountPicture.Draw(g, r, pictures[i], all[i].Name, accountButton.DeviceDpi); },
+            closed: () => { foreach (var p in pictures) p?.Dispose(); });
+        }
+
+        /// <summary>After the accounts changed: the button, the notes, and the Saves tab when it shows.</summary>
+        void AccountsChanged(string before)
+        {
+            accountButton.Show(Accounts.Current(pkg));
             UpdateAccountNote();
             UpdateBackupNote();
-            if (Accounts.CurrentId(pkg) != before) Log("account: now " + Accounts.Current(pkg).Name + ", saves in " + pkg.DataDir);
+            if (Accounts.CurrentId(pkg) == before) return;
+            Log("account: now " + Accounts.Current(pkg).Name + ", saves in " + pkg.DataDir);
+            if (currentPage == tabSaves) savesPage.Opened();
         }
 
         void AddMouseLockSection(Action<Control> add)

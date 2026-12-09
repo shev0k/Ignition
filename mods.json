@@ -154,7 +154,7 @@
       "author": "zro",
       "category": "Interface",
       "summary": "Keeps the game's window titled Grand Theft Auto VI, with the game's logo as its icon.",
-      "description": "The game names its window after its codename, \"Americas\", and larp writes that title again every second. Ignition renames the window from outside, so the title flips between the two names. Window Title runs inside the game through VISE and changes each new title before Windows shows it, so the taskbar, Alt+Tab and the title bar always say Grand Theft Auto VI. It keeps the game's logo as the window's icon the same way.\n\nIt follows Settings > \"Show the frame rate in the game window's title\". Off takes larp's frame rate out of the title, and on keeps it after the name. Made by zro.",
+      "description": "The game names its window after its codename, \"Americas\", and larp writes that title again every second. Ignition renames the window from outside, so the title flips between the two names. Window Title runs inside the game through VISE and changes each new title before Windows shows it, so the taskbar, Alt+Tab and the title bar always say Grand Theft Auto VI. It keeps the game's logo as the window's icon the same way. With Ignition 1.11.1 or later, a right-click on the game in the taskbar also shows Grand Theft Auto VI in place of larp.exe.\n\nIt follows Settings > \"Show the frame rate in the game window's title\". Off takes larp's frame rate out of the title, and on keeps it after the name. Made by zro.",
       "picture": "https://raw.githubusercontent.com/zro-zro-zro-zro/Ignition/main/art/logos/full_size_logo.png",
       "page": "https://github.com/zro-zro-zro-zro/Window-Title",
       "github": "zro-zro-zro-zro/Window-Title",

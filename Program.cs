@@ -40,7 +40,18 @@ namespace Ignition
                 MessageBox.Show(L.T("Ignition ran into a problem and has to close. logs\\launcher-crash.log says what happened.") + "\n\n" + e.Exception.Message, "Ignition");
                 Environment.Exit(1);
             };
-            AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                // a problem off the window's thread ends Ignition too: said, so it doesn't just vanish
+                Report(e.ExceptionObject);
+                if (!e.IsTerminating) return;
+                try
+                {
+                    MessageBox.Show(L.T("Ignition ran into a problem and has to close. logs\\launcher-crash.log says what happened.") + "\n\n"
+                                    + ((e.ExceptionObject as Exception)?.Message ?? Convert.ToString(e.ExceptionObject)), "Ignition");
+                }
+                catch { }
+            };
             System.Threading.Tasks.Task.Run(() => GitHub.CleanupOldLauncher()); // the launcher a self-update replaced
             Native.SetProcessAppId();
             Application.EnableVisualStyles();

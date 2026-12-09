@@ -3984,3 +3984,6 @@ Gib zuerst einen Namen für das Konto ein.
 
 Another account already has that name.
 Ein anderes Konto hat schon diesen Namen.
+
+Manage accounts…
+Konten verwalten…

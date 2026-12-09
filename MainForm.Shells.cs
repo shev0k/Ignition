@@ -355,8 +355,10 @@ namespace Ignition
                 t.Bounds = new Rectangle(x, (topH - sz.Height) / 2, sz.Width, sz.Height);
                 x += sz.Width + Z(4);
             }
+            int ab = Z(36);
+            accountButton.Bounds = new Rectangle(btnMin.Left - Z(14) - ab, (topH - ab) / 2, ab, ab);
             var cs = statusChip.Preferred(g);
-            statusChip.Bounds = new Rectangle(btnMin.Left - Z(16) - cs.Width, (topH - cs.Height) / 2, cs.Width, cs.Height);
+            statusChip.Bounds = new Rectangle(accountButton.Left - Z(14) - cs.Width, (topH - cs.Height) / 2, cs.Width, cs.Height);
 
             // the footer: the game folder, and Ignition's version
             int fy = H - footH;
@@ -429,7 +431,9 @@ namespace Ignition
             var gs = gameName.Measure(g, W / 3);
             gameName.Bounds = new Rectangle(brand.Right + Z(40), (topH - gs.Height) / 2, gs.Width, gs.Height);
             plates.Add(new HeroPanel.Plate { R = new RectangleF(gameName.Left, gameName.Bottom + Z(8), gs.Width, Z(2)), Fill = Theme.Accent });
-            int x = btnMin.Left - Z(20);
+            int ab = Z(36);
+            accountButton.Bounds = new Rectangle(btnMin.Left - Z(20) - ab, (topH - ab) / 2, ab, ab);
+            int x = accountButton.Left - Z(22);
             foreach (var t in TabOrder.Reverse())
             {
                 var sz = t.Preferred(g);
@@ -521,6 +525,8 @@ namespace Ignition
                 t.Bounds = new Rectangle((railW - sz.Width) / 2, ty, sz.Width, sz.Height);
                 ty += sz.Height + Z(10);
             }
+            int ab = Z(40);
+            accountButton.Bounds = new Rectangle(W - rm - ab, Z(48), ab, ab);
             Place(g, headKicker, lx + Z(2), Z(30), W - lx);
             headTitle.Text = Theme.Case(currentPage == null || currentPage == tabPlay ? L.T("LIBRARY") : currentPage.Label);
             Place(g, headTitle, lx, headKicker.Bottom, W - lx - Z(200));
