@@ -94,10 +94,12 @@ namespace Ignition
             BackColor = Theme.Window;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(S(1240), S(800));
-            MinimumSize = new Size(S(1040), S(620));
             FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            var preferred = new Size(S(1240), S(800));
+            FitWindow(new Rectangle(work.X + (work.Width - preferred.Width) / 2,
+                work.Y + (work.Height - preferred.Height) / 2, preferred.Width, preferred.Height), work);
             try
             {
                 // the whole icon (every size), so the taskbar and Alt+Tab get a sharp one, not a stretched 32px
@@ -580,6 +582,15 @@ namespace Ignition
         // ---------------------------------------------------------------- animation (the layout is untouched:
         // each piece eases in from a small offset to the place LayoutHero gave it)
 
+        void FitWindow(Rectangle requested, Rectangle work)
+        {
+            MinimumSize = new Size(Math.Min(S(1040), work.Width), Math.Min(S(620), work.Height));
+            int width = Math.Max(MinimumSize.Width, Math.Min(requested.Width, work.Width));
+            int height = Math.Max(MinimumSize.Height, Math.Min(requested.Height, work.Height));
+            Bounds = new Rectangle(Math.Max(work.Left, Math.Min(requested.Left, work.Right - width)),
+                Math.Max(work.Top, Math.Min(requested.Top, work.Bottom - height)), width, height);
+        }
+
         // not quite 0: a window with no opacity at all lets clicks through to the window behind it
         protected override void OnLoad(EventArgs e)
         {
@@ -588,7 +599,7 @@ namespace Ignition
             {
                 // started again by Restart: where the old window was, on the Settings page
                 StartPosition = FormStartPosition.Manual;
-                Bounds = at;
+                FitWindow(at, Screen.FromRectangle(at).WorkingArea);
                 ShowPage(tabSettings);
             }
             base.OnLoad(e);

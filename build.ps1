@@ -26,4 +26,5 @@ dotnet build (Join-Path $src 'Launcher.csproj') -c Release -o $out --nologo -v q
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 Copy-Item (Join-Path $out 'Ignition.exe') (Join-Path $root 'Ignition.exe') -Force
+Copy-Item (Join-Path $out 'Ignition.exe.config') (Join-Path $root 'Ignition.exe.config') -Force
 Write-Host "built $(Join-Path $root 'Ignition.exe')"
