@@ -3987,3 +3987,33 @@ Another account already has that name.
 
 Manage accounts…
 Управление аккаунтами…
+
+Switch version
+Сменить версию
+
+Normal
+Обычная
+
+Normal is the released version. The other versions come straight from the mod's branches on GitHub. They have the newest changes before they come out, and they can have bugs.
+Обычная это выпущенная версия. Другие версии берутся прямо из веток мода на GitHub. В них новейшие изменения до выхода, и в них могут быть ошибки.
+
+{0} is now on {1}. The game uses it the next time it starts.
+{0} теперь на версии {1}. Игра использует её при следующем запуске.
+
+Installed: {0}. An update is there.
+Установлен: {0}. Есть обновление.
+
+Switch to {0}
+Переключить на {0}
+
+Which version?
+Какая версия?
+
+Switch versions?
+Сменить версию?
+
+Choose which version of {0} to install.
+Выберите, какую версию {0} установить.
+
+Ignition puts the other version of {0} in place of this one, in the same place in the load order.
+Ignition ставит другую версию {0} вместо этой, на то же место в порядке загрузки.

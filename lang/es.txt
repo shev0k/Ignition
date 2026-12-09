@@ -3987,3 +3987,33 @@ Otra cuenta ya tiene ese nombre.
 
 Manage accounts…
 Gestionar cuentas…
+
+Switch version
+Cambiar de versión
+
+Normal
+Normal
+
+Normal is the released version. The other versions come straight from the mod's branches on GitHub. They have the newest changes before they come out, and they can have bugs.
+Normal es la versión publicada. Las otras versiones vienen directamente de las ramas del mod en GitHub. Tienen los cambios más nuevos antes de que salgan y pueden tener errores.
+
+{0} is now on {1}. The game uses it the next time it starts.
+{0} ahora está en {1}. El juego lo usa la próxima vez que se inicie.
+
+Installed: {0}. An update is there.
+Instalado: {0}. Hay una actualización.
+
+Switch to {0}
+Cambiar a {0}
+
+Which version?
+¿Qué versión?
+
+Switch versions?
+¿Cambiar de versión?
+
+Choose which version of {0} to install.
+Elige qué versión de {0} instalar.
+
+Ignition puts the other version of {0} in place of this one, in the same place in the load order.
+Ignition pone la otra versión de {0} en lugar de esta, en el mismo lugar del orden de carga.

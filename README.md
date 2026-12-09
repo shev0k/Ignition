@@ -31,7 +31,7 @@ copy of the game.
   actions, sorted by situation (on foot, driving, aiming and more).
 - **Mods.** Browse and install mods in one click, like Kerosene, Protagonist Swap, Window Title,
   Meritline, x3GPS, x3Vice and NVIDIA Streamline. They load through [VISE][vise], which Ignition installs and updates for you.
-  One switch turns them all off.
+  One switch turns them all off. Some mods, like Modmee, also have a Testing version from their GitHub branch.
 - **ReShade.** Installed and set up in one click, with a few ready-made looks.
 - **Saves.** Back up, restore, export, import and rename saves, or bring them over from another
   launcher. Each save shows its mission, progress and a picture of the mission (by

@@ -107,7 +107,7 @@ namespace Ignition
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ignition", "github",
                          repo.Replace('/', '_') + ext);
 
-        static string Fetch(string url, string repo, bool fresh)
+        internal static string Fetch(string url, string repo, bool fresh)
         {
             string body = CacheFile(repo, ".json"), tag = CacheFile(repo, ".etag");
             try { if (!fresh && File.Exists(body) && DateTime.UtcNow - File.GetLastWriteTimeUtc(body) < TimeSpan.FromHours(1)) return File.ReadAllText(body); } catch { }

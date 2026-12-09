@@ -47,7 +47,7 @@ namespace Ignition
         readonly Panel pageHost; // a mod's page scrolls: a small card (the classic layout's) can't show it all
         readonly ModGallery gallery; // the cover, then the pictures and videos the mod's README shows
         readonly Label name, byline, state, description;
-        readonly PillButton action, toggle;
+        readonly PillButton action, toggle, branchButton; // branchButton: another version of the mod (Modmee's testing)
 
         readonly Label status;
         readonly Dictionary<string, Image> pictures = new Dictionary<string, Image>(); // by address
@@ -151,12 +151,14 @@ namespace Ignition
             toggle = new PillButton(L.T("Turn off"), false, 11f) { Visible = false };
             toggle.Click += (s, e) => { if (open != null) { string id = open.Id; Change(() => installer.SetEnabled(id, installer.IsOff(id)),
                 id2 => installer.IsOff(id2) ? L.F("{0} is off. It stays installed but doesn't load.", NameOf(id2)) : L.F("{0} is on. The game uses it the next time it starts.", NameOf(id2)), id); } };
+            branchButton = new PillButton(L.T("Switch version"), false, 11f) { Visible = false };
+            branchButton.Click += (s, e) => SwitchBranch();
             status = new Label { AutoSize = true, ForeColor = Theme.DialogText, UseMnemonic = false };
 
             pageHost = new StayPanel { AutoScroll = true, BackColor = Theme.Dialog, Visible = false };
             pageHost.HandleCreated += (s, e) => { try { SetWindowTheme(pageHost.Handle, Theme.Light ? "Explorer" : "DarkMode_Explorer", null); } catch { } };
             pageHost.ClientSizeChanged += (s, e) => { if (!arranging) Arrange(); }; // the scroll bar came or went
-            pageHost.Controls.AddRange(new Control[] { back, gallery, name, byline, state, description, page, action, toggle });
+            pageHost.Controls.AddRange(new Control[] { back, gallery, name, byline, state, description, page, action, toggle, branchButton });
             Controls.AddRange(new Control[] { viseOn, viseState, viseButton, searchField, showAll, showInstalled, showUpdates, showSaves, showOrder, viewBar, count, refresh, gridHost, empty,
                                               pageHost, status });
             Paint += (s, e) => { using (var pen = new Pen(Theme.DialogLine)) e.Graphics.DrawLine(pen, 0, StripH, Width, StripH); };
@@ -320,7 +322,49 @@ namespace Ignition
 
         // ---------------------------------------------------------------- the grid
 
-        bool HasUpdate(ModInfo m) { string have = installer.Installed(m.Id); return have != null && m.Version != null && have != m.Version; }
+        /// <summary>The mod as its installed version gets updates: from its releases, or from the branch it was installed
+        /// from (null while that branch can't be read).</summary>
+        ModInfo Current(ModInfo m) { string have = installer.Installed(m.Id); return have == null ? m : m.On(ModInfo.BranchOf(have)); }
+
+        bool HasUpdate(ModInfo m) { string have = installer.Installed(m.Id); var c = Current(m); return have != null && c?.Version != null && have != c.Version; }
+
+        /// <summary>The versions of a mod there are to choose: null for its releases, then its branches, without the one
+        /// installed now.</summary>
+        List<string> Versions(ModInfo m)
+        {
+            string have = installer.Installed(m.Id);
+            var all = new string[] { null }.Concat(m.Branches.Select(b => b.Name)).Where(b => m.On(b)?.Download != null);
+            return (have == null ? all : all.Where(b => b != ModInfo.BranchOf(have))).ToList();
+        }
+
+        /// <summary>Asks which version of a mod with branches to install: the mod as it installs from that one, or null.</summary>
+        ModInfo ChooseVersion(ModInfo m, bool switching)
+        {
+            var options = Versions(m);
+            if (options.Count == 0) return null;
+            if (!switching && options.Count == 1) return m.On(options[0]);
+            var buttons = new[] { L.T("Cancel") }.Concat(options.Select(b => m.BranchLabel(b))).ToArray();
+            int a = Dialog.Show(FindForm(), switching ? L.T("Switch versions?") : L.T("Which version?"),
+                (switching ? L.F("Ignition puts the other version of {0} in place of this one, in the same place in the load order.", m.Name)
+                           : L.F("Choose which version of {0} to install.", m.Name))
+                + " " + L.T("Normal is the released version. The other versions come straight from the mod's branches on GitHub. They have the newest changes before they come out, and they can have bugs."),
+                buttons, primary: options.Contains(null) ? 1 + options.IndexOf(null) : 1);
+            return a >= 1 ? m.On(options[a - 1]) : null;
+        }
+
+        void SwitchBranch()
+        {
+            var m = open;
+            if (m == null || busy) return;
+            if (gameRunning()) { Say(L.T("Stop the game first. Mods can only change while it isn't running."), Theme.Bad); return; }
+            var target = ChooseVersion(m, true);
+            if (target == null) return;
+            Run(token =>
+            {
+                installer.Install(target, text => Say(text, Theme.DialogText), token);
+                log?.Invoke("mod " + m.Id + " " + target.Version + " installed");
+            }, L.F("{0} is now on {1}. The game uses it the next time it starts.", m.Name, m.BranchLabel(target.Branch)));
+        }
 
         /// <summary>A save file to download: its category says so, or it puts files beside the saves.</summary>
         static bool IsSaveFile(ModInfo m) =>
@@ -345,8 +389,9 @@ namespace Ignition
                 orderList.Items = rows.Select(e =>
                 {
                     var m = mods.FirstOrDefault(x => x.Id == e.Id);
-                    return new ModOrderList.Row { Id = e.Id, Name = m?.Name ?? e.Name, Version = e.Version, Off = e.Off,
-                                                  Update = m != null && m.Version != null && e.Version != m.Version, Known = m != null };
+                    return new ModOrderList.Row { Id = e.Id, Name = m?.Name ?? e.Name, Off = e.Off,
+                                                  Version = m != null ? m.VersionText(e.Version) : string.IsNullOrEmpty(e.Version) ? null : "v" + e.Version.TrimStart('v'),
+                                                  Update = m != null && HasUpdate(m), Known = m != null };
                 }).ToList();
                 orderList.Searching = q.Length > 0;
                 orderList.Locked = ViseOff;
@@ -455,7 +500,7 @@ namespace Ignition
             open = m;
             pageHost.AutoScrollPosition = Point.Empty; // a new page starts at its top
             name.Text = m.Name;
-            byline.Text = string.Join("   ·   ", new[] { m.Author != null ? L.F("by {0}", m.Author) : null, m.Version != null ? "v" + m.Version.TrimStart('v') : null, m.Category }.Where(x => !string.IsNullOrEmpty(x)));
+            byline.Text = string.Join("   ·   ", new[] { m.Author != null ? L.F("by {0}", m.Author) : null, m.VersionText(Current(m)?.Version ?? m.Version), m.Category }.Where(x => !string.IsNullOrEmpty(x)));
             description.Text = string.IsNullOrEmpty(m.Description) ? m.Summary ?? "" : m.Description;
             // (not page.Visible: it reads false while the page is still hidden)
             if (m.Page != null && m.Page.StartsWith("https://"))
@@ -477,8 +522,9 @@ namespace Ignition
             string have = installer.Installed(open.Id);
             bool update = HasUpdate(open);
             bool off = have != null && installer.IsOff(open.Id);
-            state.Text = have == null ? "" : update ? L.F("Installed: v{0}. An update is there.", have.TrimStart('v'))
-                       : off && ViseOff ? L.T("Installed, off while VISE is off") : off ? L.T("Installed, turned off") : "✓  " + L.T("Installed");
+            string which = have != null && open.Branches.Count > 0 ? " (" + open.BranchLabel(ModInfo.BranchOf(have)) + ")" : ""; // a mod with versions to choose: which one
+            state.Text = have == null ? "" : update ? L.F("Installed: {0}. An update is there.", open.VersionText(have) ?? "")
+                       : off && ViseOff ? L.T("Installed, off while VISE is off") + which : off ? L.T("Installed, turned off") + which : "✓  " + L.T("Installed") + which;
             state.ForeColor = update ? Theme.Accent : off ? Theme.Label : Theme.Good;
             action.Text = have == null ? L.T("Install") : update ? L.T("Update") : L.T("Uninstall");
             action.Enabled = !busy;
@@ -486,6 +532,10 @@ namespace Ignition
             toggle.Text = off ? L.T("Turn on") : L.T("Turn off");
             toggle.Enabled = !busy && !ViseOff;
             toggle.Invalidate();
+            var others = have != null ? Versions(open) : new List<string>();
+            branchButton.Text = others.Count == 1 ? L.F("Switch to {0}", open.BranchLabel(others[0])) : L.T("Switch version");
+            branchButton.Enabled = !busy;
+            branchButton.Invalidate();
             Arrange();
         }
 
@@ -494,15 +544,18 @@ namespace Ignition
             var m = open;
             if (m == null || busy) return;
             if (gameRunning()) { Say(L.T("Stop the game first. Mods can only change while it isn't running."), Theme.Bad); return; }
-            bool remove = installer.Installed(m.Id) != null && !HasUpdate(m);
-            if (remove) { Uninstall(m.Id, m.Name); return; }
+            bool have = installer.Installed(m.Id) != null;
+            if (have && !HasUpdate(m)) { Uninstall(m.Id, m.Name); return; }
+            // an update stays on its version; a new install of a mod with branches asks which version
+            var target = have ? Current(m) : m.Branches.Count > 0 ? ChooseVersion(m, false) : m;
+            if (target == null) return;
             Run(token =>
             {
                 if (!Vise.Installed(pkg)) InstallViseNow(token); // mods need the loader
-                installer.Install(m, text => Say(text, Theme.DialogText), token);
+                installer.Install(target, text => Say(text, Theme.DialogText), token);
                 if (ViseOff) installer.PauseAll(true); // VISE is off: so is the new mod, until VISE is on
-                log?.Invoke("mod " + m.Id + (m.Version != null ? " " + m.Version : "") + " installed");
-            }, remove ? L.F("{0} is uninstalled.", m.Name) : L.F("{0} is installed. The game uses it the next time it starts.", m.Name));
+                log?.Invoke("mod " + m.Id + (target.Version != null ? " " + target.Version : "") + " installed");
+            }, L.F("{0} is installed. The game uses it the next time it starts.", m.Name));
         }
 
         /// <summary>Runs an install or uninstall on a worker thread, with the page's buttons off meanwhile.</summary>
@@ -510,7 +563,7 @@ namespace Ignition
         {
             if (busy) return;
             busy = true;
-            action.Enabled = toggle.Enabled = viseButton.Enabled = viseOn.Enabled = false;
+            action.Enabled = toggle.Enabled = branchButton.Enabled = viseButton.Enabled = viseOn.Enabled = false;
             Say("", Theme.DialogText);
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -632,6 +685,7 @@ namespace Ignition
             pageHost.Visible = !browsing;
             foreach (Control c in new Control[] { back, gallery, name, byline, state, description, action }) c.Visible = !browsing;
             toggle.Visible = !browsing && installer.Installed(open.Id) != null;
+            branchButton.Visible = toggle.Visible && open.Branches.Count > 0 && Versions(open).Count > 0;
             page.Visible = !browsing && open?.Page != null && open.Page.StartsWith("https://");
             if (!browsing)
             {
@@ -656,7 +710,11 @@ namespace Ignition
                 action.Location = new Point(rx, (state.Text.Length > 0 ? state.Bottom : byline.Bottom) + S(16));
                 toggle.Size = new Size(Math.Max(S(130), toggle.TextWidth + S(48)), S(50));
                 toggle.Location = new Point(action.Right + S(10), action.Top);
-                int dy = Math.Max(stacked ? 0 : gallery.Bottom, action.Bottom) + S(22);
+                // the other version beside them, or under them when the row is full
+                branchButton.Size = new Size(Math.Max(S(130), branchButton.TextWidth + S(48)), S(50));
+                bool fits = toggle.Right + S(10) + branchButton.Width <= rx + rw;
+                branchButton.Location = fits ? new Point(toggle.Right + S(10), action.Top) : new Point(rx, action.Bottom + S(10));
+                int dy = Math.Max(stacked ? 0 : gallery.Bottom, branchButton.Visible ? branchButton.Bottom : action.Bottom) + S(22);
                 description.MaximumSize = new Size(Math.Max(S(100), W - S(8)), 0);
                 description.Location = new Point(0, dy);
                 page.Location = new Point(0, description.Bottom + S(12));
@@ -826,7 +884,7 @@ namespace Ignition
                                       TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
                 string sub = string.Join("  ·  ", new[]
                 {
-                    m.Version != null && m.Version.Length > 0 ? "v" + m.Version.TrimStart('v') : null,
+                    string.IsNullOrEmpty(m.Version) ? null : m.Version, // as it is shown ("v1.2", "Testing c244827")
                     m.Off ? L.T("Off") : null,
                     m.Update ? L.T("An update is there") : null,
                 }.Where(x => x != null));

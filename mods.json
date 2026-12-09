@@ -43,6 +43,12 @@
       "page": "https://github.com/Modmee/modmee-character-editor",
       "github": "Modmee/modmee-character-editor",
       "asset": "^ModmeeCharacterEditor-[0-9.]+[.]zip$",
+      "branches": [
+        {
+          "name": "testing",
+          "label": "Testing"
+        }
+      ],
       "steps": [
         {
           "copy": "plugins/**",

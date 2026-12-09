@@ -21,6 +21,47 @@ namespace Ignition
         public string Repo, AssetPattern; // a mod that follows its GitHub releases: the newest one's version and file
         public List<string> Gallery = new List<string>(); // the list's own "gallery": pictures and videos from the mod's repository
         public List<Dictionary<string, object>> Steps = new List<Dictionary<string, object>>();
+        // the list's "branches": other versions to install from a branch of the repository (Modmee's testing); the
+        // releases are the normal version
+        public List<ModBranch> Branches = new List<ModBranch>();
+        public string Branch; // the branch this copy of the mod installs from, or null for its releases
+
+        /// <summary>The mod as it installs from <paramref name="branch"/> (null: its releases), or null when the list
+        /// has no such branch.</summary>
+        public ModInfo On(string branch)
+        {
+            if (string.IsNullOrEmpty(branch)) return Branch == null ? this : null;
+            var b = Branches.FirstOrDefault(x => x.Name == branch);
+            if (b == null || b.Download == null) return null;
+            var c = (ModInfo)MemberwiseClone();
+            c.Branch = b.Name; c.Version = b.Version; c.Download = b.Download;
+            return c;
+        }
+
+        /// <summary>A branch's version is "branch@commit" (testing@c244827): which branch it is, or null for a release.</summary>
+        public static string BranchOf(string version)
+        {
+            int at = version?.IndexOf('@') ?? -1;
+            return at > 0 ? version.Substring(0, at) : null;
+        }
+
+        /// <summary>A version as the page shows it: "v0.22.8", or "Testing c244827" for a branch.</summary>
+        public string VersionText(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return null;
+            string branch = BranchOf(version);
+            if (branch == null) return "v" + version.TrimStart('v');
+            return BranchLabel(branch) + " " + version.Substring(branch.Length + 1);
+        }
+
+        /// <summary>The name of a version to choose: "Normal" for the releases, or the branch's label.</summary>
+        public string BranchLabel(string branch) => branch == null ? L.T("Normal") : Branches.FirstOrDefault(x => x.Name == branch)?.Label ?? branch;
+    }
+
+    /// <summary>A branch of a mod's repository to install from: its newest commit is its version.</summary>
+    sealed class ModBranch
+    {
+        public string Name, Label, Version, Download;
     }
 
     /// <summary>A picture or a video in a mod's gallery: Picture is what is shown (a video's thumbnail, or null when it
@@ -101,6 +142,10 @@ namespace Ignition
                     }
                     else if (dv is bool db ? !db : !AllVise(m.Steps)) continue;
                 }
+                if (o.TryGetValue("branches", out object br) && br is System.Collections.ArrayList bl)
+                    foreach (var b in bl.OfType<Dictionary<string, object>>())
+                        if (Str(b, "name") is string bn && Regex.IsMatch(bn, @"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"))
+                            m.Branches.Add(new ModBranch { Name = bn, Label = Str(b, "label") ?? bn });
                 if (o.TryGetValue("gallery", out object ga) && ga is System.Collections.ArrayList gl)
                     m.Gallery = gl.OfType<string>().Where(u => u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)).ToList();
                 if (m.Repo != null && !Regex.IsMatch(m.Repo, @"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) m.Repo = null;
@@ -111,7 +156,11 @@ namespace Ignition
                     { if (m.Name == null) m.Name = m.Id; list.Add(m); }
             }
             foreach (var m in list.Where(x => x.Repo != null))
+            {
                 try { FromReleases(m, fresh); } catch { } // keeps the list's own version and download, if it has them
+                foreach (var b in m.Branches)
+                    try { FromBranch(m, b, fresh); } catch { } // not offered while its commit can't be read
+            }
             return list;
         }
 
@@ -139,6 +188,17 @@ namespace Ignition
                     m.Download = a.Url;
                     return;
                 }
+        }
+
+        /// <summary>A branch's newest commit gives its version (branch@commit) and the download: GitHub's zip of that commit.</summary>
+        static void FromBranch(ModInfo m, ModBranch b, bool fresh)
+        {
+            string json = GitHub.Fetch("https://api.github.com/repos/" + m.Repo + "/commits/" + b.Name, m.Repo + "@" + b.Name.Replace('/', '_'), fresh);
+            var o = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json);
+            string sha = o != null ? Str(o, "sha") : null;
+            if (sha == null || sha.Length < 7) return;
+            b.Version = b.Name + "@" + sha.Substring(0, 7);
+            b.Download = "https://codeload.github.com/" + m.Repo + "/zip/" + sha;
         }
 
         static readonly Regex YouTube = new Regex(@"(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})", RegexOptions.IgnoreCase);
@@ -445,7 +505,9 @@ namespace Ignition
                 using (var archive = zip ? ZipFile.OpenRead(file) : null)
                 {
                     // the files of the download: a zip's entries, or the one file
-                    var entries = zip ? archive.Entries.Where(e => e.Name.Length > 0).Select(e => (Path: e.FullName.Replace('\\', '/'), Entry: e)).ToList()
+                    // GitHub's zip of a branch has it all in one folder (repo-commit/): the steps start inside it
+                    var entries = zip ? archive.Entries.Where(e => e.Name.Length > 0).Select(e => (Path: e.FullName.Replace('\\', '/'), Entry: e))
+                                               .Select(e => mod.Branch != null && e.Path.IndexOf('/') > 0 ? (Path: e.Path.Substring(e.Path.IndexOf('/') + 1), e.Entry) : e).ToList()
                                       : new List<(string Path, ZipArchiveEntry Entry)> { (name, null) };
                     // with no steps: VISE's folders by kind, .luau scripts into scripts\, everything else into plugins\
                     var steps =mod.Steps.Count > 0 ? mod.Steps : new List<Dictionary<string, object>>
