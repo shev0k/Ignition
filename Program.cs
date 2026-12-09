@@ -149,7 +149,7 @@ namespace Ignition
         public string LayerExe => IsDarner ? DarnerExe : LarpExe;
         /// <summary>The shaders and the game's saves: in the package's folder for larp, in Darner's own folder for Darner.</summary>
         public string CacheDir => IsDarner ? Darner.CacheDir() : Path.Combine(Root, "cache");
-        public string DataDir => IsDarner ? Darner.DataDir() : Path.Combine(Root, "data");
+        public string DataDir => Accounts.DataDir(this, IsDarner ? Darner.DataDir() : Path.Combine(Root, "data")); // the account's own (Accounts.cs)
         public string LogsDir => Path.Combine(Root, "logs");
         public string LogFile => Path.Combine(LogsDir, "play.log");
         public string BuildFile => Path.Combine(Root, "BUILD.txt");

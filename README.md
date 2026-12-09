@@ -30,12 +30,14 @@ copy of the game.
 - **Controls.** Change your keys and mouse in the launcher. For dilih, the list shows dilih's own
   actions, sorted by situation (on foot, driving, aiming and more).
 - **Mods.** Browse and install mods in one click, like Kerosene, Protagonist Swap, Window Title,
-  Meritline and NVIDIA Streamline. They load through [VISE][vise], which Ignition installs and updates for you.
+  Meritline, x3GPS, x3Vice and NVIDIA Streamline. They load through [VISE][vise], which Ignition installs and updates for you.
   One switch turns them all off.
 - **ReShade.** Installed and set up in one click, with a few ready-made looks.
 - **Saves.** Back up, restore, export, import and rename saves, or bring them over from another
   launcher. Each save shows its mission, progress and a picture of the mission (by
   [ZeroNuxi](https://github.com/ZeroNuxi)).
+- **Accounts.** Make an account for each player, with a name and a picture. Each account has its own saves
+  and game settings, and the Account Name mod shows its name in the game.
 - **Crash help.** Type in the code the game closed with and get what it means and how to fix it.
 - **Your look.** Four designs, seven color sets and nine languages.
 - **Discord status** and your play time.

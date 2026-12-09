@@ -32,7 +32,7 @@ namespace Ignition
 
             Add(GroupHeading(L.T("Look up a crash code"), first: true));
             Add(Note(darner
-                ? L.F("Type the code the game ended with (the Play page and the Log tab show it as \"exit …\"), or the +0x… number from {0}.", Darner.Shown(Path.Combine(Darner.DataDir(), "7952987A", "crashes.log")))
+                ? L.F("Type the code the game ended with (the Play page and the Log tab show it as \"exit …\"), or the +0x… number from {0}.", Darner.Shown(Path.Combine(pkg.DataDir, "7952987A", "crashes.log")))
                 : L.T("Type the code the game ended with (the Play page and the Log tab show it as \"exit …\"), or the +0x… number from data\\7952987A\\crashes.log.")));
             Add(SectionLabel(L.T("EXIT OR ERROR CODE")));
             var row = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
@@ -802,6 +802,33 @@ namespace Ignition
 
         /// <summary>launcher.ini's mouse_lock: on unless set to 0.</summary>
         bool MouseLockWanted => !(Package.ReadIni(pkg.LauncherIni).TryGetValue("mouse_lock", out string v) && v == "0");
+
+        Label accountNote;
+
+        /// <summary>Settings > ACCOUNTS: who plays now, and MANAGE ACCOUNTS (AccountsWindow.cs). Each account has its
+        /// own saves and game settings (Accounts.cs).</summary>
+        void AddAccountsSection(Action<Control> add)
+        {
+            add(SectionLabel(L.T("ACCOUNTS")));
+            var manage = Pill(L.T("MANAGE ACCOUNTS"));
+            manage.Click += (s, e) => OpenAccounts();
+            add(manage);
+            accountNote = Note("");
+            add(accountNote);
+            UpdateAccountNote();
+        }
+
+        void UpdateAccountNote() =>
+            accountNote.Text = L.F("You play as {0}. Each account has its own saves and game settings.", Accounts.Current(pkg).Name);
+
+        void OpenAccounts()
+        {
+            string before = Accounts.CurrentId(pkg);
+            using (var w = new AccountsWindow(pkg, () => game != null)) w.ShowDialog(this);
+            UpdateAccountNote();
+            UpdateBackupNote();
+            if (Accounts.CurrentId(pkg) != before) Log("account: now " + Accounts.Current(pkg).Name + ", saves in " + pkg.DataDir);
+        }
 
         void AddMouseLockSection(Action<Control> add)
         {

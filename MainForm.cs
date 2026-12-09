@@ -1225,6 +1225,7 @@ namespace Ignition
 
             AddModsSection(Add);
 
+            AddAccountsSection(Add);
             Add(SectionLabel(L.T("SAVES")));
             var saveRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Dock = DockStyle.Top };
             var backupNow = Pill(L.T("BACK UP NOW"));
@@ -2094,7 +2095,9 @@ namespace Ignition
                 foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().ToList())
                     if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(k);
                 psi.EnvironmentVariables["LARP_CACHE_DIR"] = pkg.CacheDir;
+                try { Directory.CreateDirectory(pkg.DataDir); } catch { } // a new account's folder (Accounts.cs)
                 psi.EnvironmentVariables["LARP_DATA_DIR"] = pkg.DataDir;
+                AccountName(psi);
                 psi.EnvironmentVariables["LARP_FRAME_RATE"] = FrameRate;
                 psi.EnvironmentVariables["LARP_DLSS_PATH"] = Path.Combine(pkg.Bin, "dlss");
                 psi.EnvironmentVariables["LARP_FSR_PATH"] = Path.Combine(pkg.Bin, "fsr");
@@ -2189,8 +2192,23 @@ namespace Ignition
             // what only a restart from F1 carries: a start from Ignition is a first start
             foreach (string k in new[] { "DARNER_MENU_PLAY", "DARNER_MENU_EXE", "DARNER_MENU_CWD", "DARNER_MENU_ARGS", "DARNER_RELAUNCHED_FROM", "DARNER_PRELOAD", "DARNER_CLEAR_SHADERS" })
                 psi.EnvironmentVariables.Remove(k);
+            AccountData(psi);
             return psi;
         }
+
+        /// <summary>An account other than the first one: Darner keeps the game's saves and settings in its folder
+        /// (Accounts.cs). F1's SAVE AND RESTART starts darner.exe again with the same environment.</summary>
+        void AccountData(ProcessStartInfo psi)
+        {
+            AccountName(psi);
+            if (Accounts.CurrentId(pkg) == Accounts.DefaultId) return;
+            try { Directory.CreateDirectory(pkg.DataDir); } catch { }
+            psi.EnvironmentVariables["DARNER_DATA_DIR"] = pkg.DataDir;
+        }
+
+        /// <summary>The account's name, which the Account Name mod (account-name.asi) gives the game as the gamertag:
+        /// the name in the corner beside "ACCOUNT PICKER". Without the mod nothing reads it.</summary>
+        void AccountName(ProcessStartInfo psi) => psi.EnvironmentVariables["IGNITION_ACCOUNT_NAME"] = Accounts.Current(pkg).Name;
 
         ToolStripDropDown playMenu;
         double playMenuClosedAt = -1000;

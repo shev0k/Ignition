@@ -3909,3 +3909,78 @@ Another program already uses {0}. Choose other keys for it in Settings.
 
 Ignition couldn't download {0}. {1}
 Ignition не удалось скачать {0}. {1}
+
+ACCOUNTS
+АККАУНТЫ
+
+MANAGE ACCOUNTS
+УПРАВЛЕНИЕ АККАУНТАМИ
+
+You play as {0}. Each account has its own saves and game settings.
+Вы играете как {0}. У каждого аккаунта свои сохранения и настройки игры.
+
+Accounts
+Аккаунты
+
+Each account has its own saves and game settings. The game starts with the account you use here.
+У каждого аккаунта свои сохранения и настройки игры. Игра запускается с аккаунтом, который вы выбрали здесь.
+
+Add account
+Добавить аккаунт
+
+Done
+Готово
+
+Edit
+Изменить
+
+Use
+Выбрать
+
+Player
+Игрок
+
+Account
+Аккаунт
+
+Stop the game first, then switch accounts.
+Сначала остановите игру, потом смените аккаунт.
+
+Stop the game first, then delete the account you play with.
+Сначала остановите игру, потом удалите аккаунт, которым играете.
+
+Delete account
+Удалить аккаунт
+
+Delete {0}? Ignition moves its saves and game settings into the backups folder, so you can still get them back.
+Удалить {0}? Ignition перенесёт его сохранения и настройки игры в папку резервных копий, так что их можно будет вернуть.
+
+Edit account
+Изменить аккаунт
+
+The name and picture show in Ignition. A new account starts with no saves.
+Имя и картинка показываются в Ignition. Новый аккаунт начинается без сохранений.
+
+NAME
+ИМЯ
+
+Choose a picture…
+Выбрать картинку…
+
+Remove the picture
+Убрать картинку
+
+The account's picture
+Картинка аккаунта
+
+Pictures
+Картинки
+
+Ignition can't read that picture. Choose a PNG, JPG, BMP or GIF file.
+Ignition не может прочитать эту картинку. Выберите файл PNG, JPG, BMP или GIF.
+
+Type a name for the account first.
+Сначала введите имя аккаунта.
+
+Another account already has that name.
+Это имя уже есть у другого аккаунта.

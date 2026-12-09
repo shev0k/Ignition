@@ -167,6 +167,25 @@
       ]
     },
     {
+      "id": "account-name",
+      "name": "Account Name",
+      "author": "zro",
+      "category": "Interface",
+      "summary": "Shows your Ignition account's name in the game, in place of \"Player\".",
+      "description": "larp and Darner name their one offline player \"Player\", and the game shows that name in the bottom right corner, beside the account picker. Account Name runs inside the game through VISE and gives the game the name of the account you play with in Ignition (Settings > Accounts) instead.\n\nSwitch accounts in Ignition before you start the game. The account picker's key in the game doesn't switch them. Made by zro.",
+      "picture": "https://raw.githubusercontent.com/zro-zro-zro-zro/Ignition/main/art/logos/full_size_logo.png",
+      "page": "https://github.com/zro-zro-zro-zro/Account-Name",
+      "github": "zro-zro-zro-zro/Account-Name",
+      "asset": "^account-name[.]asi$",
+      "ignition": "1.10.2",
+      "steps": [
+        {
+          "copy": "account-name.asi",
+          "to": "plugins"
+        }
+      ]
+    },
+    {
       "id": "streamline",
       "name": "NVIDIA Streamline",
       "author": "NVIDIA",

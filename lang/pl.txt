@@ -3909,3 +3909,78 @@ Inny program już używa {0}. Wybierz inne klawisze w Ustawieniach.
 
 Ignition couldn't download {0}. {1}
 Ignition nie mógł pobrać {0}. {1}
+
+ACCOUNTS
+KONTA
+
+MANAGE ACCOUNTS
+ZARZĄDZAJ KONTAMI
+
+You play as {0}. Each account has its own saves and game settings.
+Grasz jako {0}. Każde konto ma własne zapisy i ustawienia gry.
+
+Accounts
+Konta
+
+Each account has its own saves and game settings. The game starts with the account you use here.
+Każde konto ma własne zapisy i ustawienia gry. Gra uruchamia się z kontem, którego tu używasz.
+
+Add account
+Dodaj konto
+
+Done
+Gotowe
+
+Edit
+Edytuj
+
+Use
+Użyj
+
+Player
+Gracz
+
+Account
+Konto
+
+Stop the game first, then switch accounts.
+Najpierw zatrzymaj grę, potem zmień konto.
+
+Stop the game first, then delete the account you play with.
+Najpierw zatrzymaj grę, potem usuń konto, na którym grasz.
+
+Delete account
+Usuń konto
+
+Delete {0}? Ignition moves its saves and game settings into the backups folder, so you can still get them back.
+Usunąć {0}? Ignition przenosi jego zapisy i ustawienia gry do folderu kopii zapasowych, więc możesz je odzyskać.
+
+Edit account
+Edytuj konto
+
+The name and picture show in Ignition. A new account starts with no saves.
+Nazwa i obraz pojawiają się w Ignition. Nowe konto zaczyna bez zapisów.
+
+NAME
+NAZWA
+
+Choose a picture…
+Wybierz obraz…
+
+Remove the picture
+Usuń obraz
+
+The account's picture
+Obraz konta
+
+Pictures
+Obrazy
+
+Ignition can't read that picture. Choose a PNG, JPG, BMP or GIF file.
+Ignition nie może odczytać tego obrazu. Wybierz plik PNG, JPG, BMP lub GIF.
+
+Type a name for the account first.
+Najpierw wpisz nazwę konta.
+
+Another account already has that name.
+Inne konto ma już tę nazwę.

@@ -488,6 +488,7 @@ namespace Ignition
             };
             foreach (string k in new[] { "DARNER_MENU_PLAY", "DARNER_MENU_EXE", "DARNER_MENU_CWD", "DARNER_MENU_ARGS", "DARNER_RELAUNCHED_FROM" })
                 psi.EnvironmentVariables.Remove(k);
+            AccountData(psi);
             darnerToolRunning = true;
             SetStatus(busy, Color.FromArgb(220, 220, 220));
             pending.Enqueue("darner.exe " + command);

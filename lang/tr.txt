@@ -3909,3 +3909,78 @@ Another program already uses {0}. Choose other keys for it in Settings.
 
 Ignition couldn't download {0}. {1}
 Ignition {0} dosyasını indiremedi. {1}
+
+ACCOUNTS
+HESAPLAR
+
+MANAGE ACCOUNTS
+HESAPLARI YÖNET
+
+You play as {0}. Each account has its own saves and game settings.
+{0} olarak oynuyorsun. Her hesabın kendi kayıtları ve oyun ayarları var.
+
+Accounts
+Hesaplar
+
+Each account has its own saves and game settings. The game starts with the account you use here.
+Her hesabın kendi kayıtları ve oyun ayarları var. Oyun burada kullandığın hesapla başlar.
+
+Add account
+Hesap ekle
+
+Done
+Tamam
+
+Edit
+Düzenle
+
+Use
+Kullan
+
+Player
+Oyuncu
+
+Account
+Hesap
+
+Stop the game first, then switch accounts.
+Önce oyunu durdur, sonra hesap değiştir.
+
+Stop the game first, then delete the account you play with.
+Önce oyunu durdur, sonra oynadığın hesabı sil.
+
+Delete account
+Hesabı sil
+
+Delete {0}? Ignition moves its saves and game settings into the backups folder, so you can still get them back.
+{0} silinsin mi? Ignition kayıtlarını ve oyun ayarlarını yedek klasörüne taşır, böylece onları geri alabilirsin.
+
+Edit account
+Hesabı düzenle
+
+The name and picture show in Ignition. A new account starts with no saves.
+Ad ve resim Ignition'da görünür. Yeni bir hesap kayıtsız başlar.
+
+NAME
+AD
+
+Choose a picture…
+Resim seç…
+
+Remove the picture
+Resmi kaldır
+
+The account's picture
+Hesabın resmi
+
+Pictures
+Resimler
+
+Ignition can't read that picture. Choose a PNG, JPG, BMP or GIF file.
+Ignition bu resmi okuyamıyor. Bir PNG, JPG, BMP veya GIF dosyası seç.
+
+Type a name for the account first.
+Önce hesap için bir ad yaz.
+
+Another account already has that name.
+Başka bir hesap zaten bu ada sahip.
